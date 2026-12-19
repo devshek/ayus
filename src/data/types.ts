@@ -21,11 +21,19 @@ export interface ChiefComplaint {
   patientId: string;
   visitId: string | null;
   complaint: string;
+  better?: string[] | null | undefined;
+  worse?: string[] | null | undefined;
+  diet?: string | null | undefined;
+  sleep?: string | null | undefined;
+  thermal?: string | null | undefined;
+  mentals?: string | null | undefined;
+  physicalGenerals?: string | null | undefined;
   createdAt: string;
-  updatedAt?: string | null;
+  updatedAt?: string | null | undefined;
 }
 
 export interface CaseHistory {
+  diagnosis?: string;
   chiefComplaint?: string;
   presentIllness: string;
   pastHistory: string;
@@ -83,6 +91,32 @@ export const GLOBULES_POTENCIES = [
 ] as const;
 export type GlobulesPotency = (typeof GLOBULES_POTENCIES)[number];
 
+export const ML_POTENCIES = [
+  "30ml",
+  "60ml",
+  "100ml",
+  "115ml",
+  "120ml",
+  "180ml",
+  "200ml",
+  "450ml",
+  "500ml",
+  "None",
+  "Other",
+] as const;
+export type MlPotency = (typeof ML_POTENCIES)[number];
+
+export const DROPS_POTENCIES = [
+  "15ml",
+  "20ml",
+  "30ml",
+  "50ml",
+  "100ml",
+  "None",
+  "Other",
+] as const;
+export type DropsPotency = (typeof DROPS_POTENCIES)[number];
+
 export const MEDICINE_POTENCIES = [
   "Q",
   "3X",
@@ -100,15 +134,16 @@ export type MedicinePotency = string;
 
 /**
  * Normalizes homeopathic potencies from user and excel inputs:
- * - "6x" / "6X" -> "6CH"
+ * - "\d+x" -> "\d+X" (e.g. "3x" -> "3X", "6x" -> "6X", "12x" -> "12X" decimal scale)
  * - "12c" / "12C" -> "12CH"
  * - "30c" / "30C" -> "30CH"
  * - "200 c" / "200c" / "200C" -> "200CH"
  * - "\d+c" -> "\d+CH"
  * - Standardizes casing (e.g. "30ch" -> "30CH", "1m" -> "1M", "q" -> "Q")
  * - Globules potencies (1 drum, 2 drum, 3 drum, size 40)
+ * - ML volumes (e.g. "100ml", "100 ML", "450ml", "30 ml")
  */
-export function normalizeMedicinePotency(p: string | null | undefined): string {
+export function normalizeMedicinePotency(p: string | null | undefined, _formType?: string): string {
   if (!p) return "";
   const clean = String(p).trim();
   if (!clean || clean === "-") return "";
@@ -123,9 +158,16 @@ export function normalizeMedicinePotency(p: string | null | undefined): string {
     return "size 40";
   }
 
-  // 6X or 6x -> 6CH (common mistaken entry in place of 6CH)
-  if (/^6x$/i.test(compact)) {
-    return "6CH";
+  // Volume in ML (e.g. 100ml, 100 ML, 100 ml, 450ml, 30 ml -> 100ml, 450ml, 30ml)
+  const mlMatch = clean.match(/^(\d+(?:\.\d+)?)\s*ml$/i);
+  if (mlMatch) {
+    return `${mlMatch[1]}ml`;
+  }
+
+  // Decimal scale potencies (e.g. 1x, 2x, 3x, 4x, 6x, 12x -> 1X, 2X, 3X, 4X, 6X, 12X)
+  // Especially for tablets, 6X is a standard decimal scale potency and must NOT be converted to 6CH
+  if (/^\d+x$/i.test(compact)) {
+    return compact.toUpperCase();
   }
 
   // Any number followed by C / c -> CH (e.g. 12c -> 12CH, 30c -> 30CH, 200c -> 200CH)
@@ -140,12 +182,26 @@ export function normalizeMedicinePotency(p: string | null | undefined): string {
     return `${chMatch[1]}CH`;
   }
 
-  // Common potencies uppercase (Q, MT, CM, 1M, 10M, 50M, 3X)
-  if (/^(q|mt|cm|\d+m|\d+x)$/i.test(compact)) {
+  // Common potencies uppercase (Q, MT, CM, 1M, 10M, 50M)
+  if (/^(q|mt|cm|\d+m)$/i.test(compact)) {
     return compact.toUpperCase();
   }
 
   return clean;
+}
+
+export function isMlForm(formType: string): boolean {
+  if (!formType) return false;
+  const norm = formType.trim().toLowerCase();
+  return (
+    norm === "syrup" ||
+    norm === "tonic" ||
+    norm === "drops" ||
+    norm === "oil" ||
+    norm === "shampoo" ||
+    norm === "conditioner" ||
+    norm === "spray"
+  );
 }
 
 export function isPotencyApplicable(formType: string): boolean {
@@ -157,7 +213,8 @@ export function isPotencyApplicable(formType: string): boolean {
     norm === "tablet" ||
     norm === "tablets" ||
     norm === "globules" ||
-    norm === "globule"
+    norm === "globule" ||
+    isMlForm(norm)
   );
 }
 
@@ -172,6 +229,8 @@ export function getPotencyOptions(formType: string): readonly string[] {
   if (norm === "bottle" || norm === "bottol") return BOTTLE_POTENCIES;
   if (norm === "tablet" || norm === "tablets") return TABLET_POTENCIES;
   if (norm === "globules" || norm === "globule") return GLOBULES_POTENCIES;
+  if (norm === "drops") return DROPS_POTENCIES;
+  if (isMlForm(norm)) return ML_POTENCIES;
   return [];
 }
 
@@ -193,6 +252,7 @@ export const MEDICINE_FORM_TYPES = [
   "Capsules",
   "Tonic",
   "Globules",
+  "Powder",
 ] as const;
 export type MedicineFormType = (typeof MEDICINE_FORM_TYPES)[number];
 
@@ -209,8 +269,11 @@ export interface Medicine {
   createdAt?: string;
 }
 
+export type PrescriptionItemType = "stock" | "compound";
+
 export interface PrescriptionItem {
   id: string;
+  type?: PrescriptionItemType;
   medicineId: string;
   medicineName: string;
   brand?: string;
@@ -221,6 +284,9 @@ export interface PrescriptionItem {
   duration: string;
   quantity: number;
   instructions: string;
+  composition?: string;
+  showComposition?: boolean;
+  price?: number | undefined;
 }
 
 export interface Prescription {

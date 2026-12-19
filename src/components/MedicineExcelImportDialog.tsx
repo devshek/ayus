@@ -25,7 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { useClinic } from "@/store/clinic";
 import { importMedicinesExcel } from "@/lib/backup.functions";
-import { normalizeMedicinePotency } from "@/data/types";
+import { normalizeMedicinePotency, isMlForm, MEDICINE_FORM_TYPES } from "@/data/types";
 
 export interface MedImportRow {
   name: string;
@@ -69,16 +69,29 @@ export function normaliseMedicineRow(raw: Record<string, any>): MedImportRow {
       normKeys["packaging"] ??
       "",
   ).trim();
-  if (!formType) formType = "Bottle";
+  if (!formType) {
+    formType = "Bottle";
+  } else {
+    const matched = MEDICINE_FORM_TYPES.find(
+      (f) => f.toLowerCase() === formType.toLowerCase(),
+    );
+    if (matched) formType = matched;
+  }
 
   const rawPotency = String(
     normKeys["potency"] ??
       normKeys["power"] ??
       normKeys["strength"] ??
       normKeys["scale"] ??
+      normKeys["ml"] ??
+      normKeys["volume"] ??
+      normKeys["size"] ??
       "",
   ).trim();
-  const potency = normalizeMedicinePotency(rawPotency);
+  let potency = normalizeMedicinePotency(rawPotency, formType);
+  if (isMlForm(formType) && /^\d+(?:\.\d+)?$/.test(potency)) {
+    potency = `${potency}ml`;
+  }
 
   const rawStock =
     normKeys["stockquantity"] ??
@@ -188,6 +201,27 @@ export function downloadSampleExcelTemplate() {
       "Stock Quantity": 12,
       "Selling Price": 240.0,
     },
+    {
+      "Medicine Name": "Alfalfa Tonic",
+      "Form / Type": "Tonic",
+      "Potency": "100ml",
+      "Stock Quantity": 20,
+      "Selling Price": 140.0,
+    },
+    {
+      "Medicine Name": "Ferrum Phos Syrup",
+      "Form / Type": "Syrup",
+      "Potency": "100ml",
+      "Stock Quantity": 18,
+      "Selling Price": 130.0,
+    },
+    {
+      "Medicine Name": "Saccharum Lactis",
+      "Form / Type": "Powder",
+      "Potency": "",
+      "Stock Quantity": 50,
+      "Selling Price": 80.0,
+    },
   ];
 
   const ws = XLSX.utils.json_to_sheet(sampleData);
@@ -206,7 +240,8 @@ export function downloadSampleCSVTemplate() {
     "Calcarea Phosphorica,Tablet,6CH,30,180.00\n" +
     "Ferrum Phosphoricum,Tablet,,15,160.00\n" +
     "Calendula Ointment,Ointment,,10,95.00\n" +
-    "Passiflora Incarnata,Bottle,Q,12,240.00\n";
+    "Passiflora Incarnata,Bottle,Q,12,240.00\n" +
+    "Saccharum Lactis,Powder,,50,80.00\n";
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

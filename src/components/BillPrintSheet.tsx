@@ -29,14 +29,21 @@ function parseBillItemLabel(label: string): {
   let withoutForm = trimmed;
   let form = "—";
   if (formMatch && formMatch[1]) {
-    form = formMatch[1].trim();
+    const rawForm = formMatch[1].trim();
+    if (rawForm.toLowerCase() !== "compound") {
+      form = rawForm;
+    }
     withoutForm = trimmed.slice(0, formMatch.index).trim();
   }
 
-  // Check if potency is attached e.g. "30CH", "200CH", "1M", "Q", "6X", "12X"
-  const potencyMatch = /\s+(Q|[0-9]+(?:CH|C|X|K|M))$/i.exec(withoutForm);
+  // Strip any lingering [Compound] or (Compound) anywhere in withoutForm
+  withoutForm = withoutForm.replace(/\s*(\(|\[)\s*compound\s*(\)|\])/gi, "").trim();
+
+  // Check if potency/ML is attached e.g. "30CH", "200CH", "1M", "Q", "6X", "12X", "100ml", "450ml", "1 drum", "size 40"
+  const potencyMatch = /\s+(Q|MT|[0-9]+(?:\.[0-9]+)?(?:CH|C|X|K|M|ML|ml)|\d+\s*(?:drum|dram)s?|size\s*40)$/i.exec(withoutForm);
   if (potencyMatch && potencyMatch[1]) {
-    const potency = potencyMatch[1].toUpperCase();
+    const rawPot = potencyMatch[1].trim();
+    const potency = /ml$/i.test(rawPot) ? rawPot.toLowerCase() : rawPot.toUpperCase();
     const name = withoutForm.slice(0, potencyMatch.index).trim();
     return { name, potency, form };
   }

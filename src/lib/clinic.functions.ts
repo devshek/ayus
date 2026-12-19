@@ -171,6 +171,13 @@ export const insertChiefComplaint = createServerFn({ method: "POST" })
     patientId: z.string(),
     visitId: z.string().nullable().optional(),
     complaint: z.string().trim().min(1, "Complaint is required"),
+    better: z.array(z.string()).nullable().optional(),
+    worse: z.array(z.string()).nullable().optional(),
+    diet: z.string().nullable().optional(),
+    sleep: z.string().nullable().optional(),
+    thermal: z.string().nullable().optional(),
+    mentals: z.string().nullable().optional(),
+    physicalGenerals: z.string().nullable().optional(),
     createdAt: z.string().optional(),
   }).parse(d))
   .handler(async ({ data, context }) => {
@@ -181,6 +188,13 @@ export const insertChiefComplaint = createServerFn({ method: "POST" })
       patientId: data.patientId,
       visitId: data.visitId || null,
       complaint: data.complaint,
+      better: data.better ?? null,
+      worse: data.worse ?? null,
+      diet: data.diet ?? null,
+      sleep: data.sleep ?? null,
+      thermal: data.thermal ?? null,
+      mentals: data.mentals ?? null,
+      physicalGenerals: data.physicalGenerals ?? null,
       createdAt,
     });
 
@@ -202,6 +216,13 @@ export const updateChiefComplaint = createServerFn({ method: "POST" })
     id: z.string(),
     complaint: z.string().trim().min(1, "Complaint is required").optional(),
     visitId: z.string().nullable().optional(),
+    better: z.array(z.string()).nullable().optional(),
+    worse: z.array(z.string()).nullable().optional(),
+    diet: z.string().nullable().optional(),
+    sleep: z.string().nullable().optional(),
+    thermal: z.string().nullable().optional(),
+    mentals: z.string().nullable().optional(),
+    physicalGenerals: z.string().nullable().optional(),
     createdAt: z.string().optional(),
   }).parse(d))
   .handler(async ({ data, context }) => {
@@ -209,6 +230,13 @@ export const updateChiefComplaint = createServerFn({ method: "POST" })
     const patch: Record<string, unknown> = { updatedAt };
     if (data.complaint !== undefined) patch["complaint"] = data.complaint;
     if (data.visitId !== undefined) patch["visitId"] = data.visitId || null;
+    if (data.better !== undefined) patch["better"] = data.better ?? null;
+    if (data.worse !== undefined) patch["worse"] = data.worse ?? null;
+    if (data.diet !== undefined) patch["diet"] = data.diet ?? null;
+    if (data.sleep !== undefined) patch["sleep"] = data.sleep ?? null;
+    if (data.thermal !== undefined) patch["thermal"] = data.thermal ?? null;
+    if (data.mentals !== undefined) patch["mentals"] = data.mentals ?? null;
+    if (data.physicalGenerals !== undefined) patch["physicalGenerals"] = data.physicalGenerals ?? null;
     if (data.createdAt !== undefined) patch["createdAt"] = data.createdAt;
     await db
       .update(chiefComplaints)

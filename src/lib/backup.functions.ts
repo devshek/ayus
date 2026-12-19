@@ -277,7 +277,7 @@ export const importMedicinesExcel = createServerFn({ method: "POST" })
     for (let i = 0; i < data.rows.length; i++) {
       try {
         const row = medicineImportRowSchema.parse(data.rows[i]);
-        const cleanedPotency = normalizeMedicinePotency(row.potency);
+        const cleanedPotency = normalizeMedicinePotency(row.potency, row.formType);
         const normName = row.name.toLowerCase();
         const normForm = (row.formType || "Bottle").toLowerCase();
         const normPotency = cleanedPotency.toLowerCase();

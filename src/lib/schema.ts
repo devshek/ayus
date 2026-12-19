@@ -81,12 +81,19 @@ export const visits = mysqlTable("visits", {
 
 // ─── Chief Complaints (Chronological Clinical History) ────────────
 export const chiefComplaints = mysqlTable("chief_complaints", {
-  id:        char("id", { length: 36 }).primaryKey(),
-  patientId: char("patient_id", { length: 36 }).notNull(),
-  visitId:   char("visit_id", { length: 36 }),
-  complaint: text("complaint").notNull(),
-  createdAt: datetime("created_at", { mode: "string" }).notNull(),
-  updatedAt: datetime("updated_at", { mode: "string" }),
+  id:               char("id", { length: 36 }).primaryKey(),
+  patientId:        char("patient_id", { length: 36 }).notNull(),
+  visitId:          char("visit_id", { length: 36 }),
+  complaint:        text("complaint").notNull(),
+  better:           json("better").$type<string[]>(),
+  worse:            json("worse").$type<string[]>(),
+  diet:             text("diet"),
+  sleep:            text("sleep"),
+  thermal:          text("thermal"),
+  mentals:          text("mentals"),
+  physicalGenerals: text("physical_generals"),
+  createdAt:        datetime("created_at", { mode: "string" }).notNull(),
+  updatedAt:        datetime("updated_at", { mode: "string" }),
 });
 
 // ─── Medicines ───────────────────────────────────────────────────

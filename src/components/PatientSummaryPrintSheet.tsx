@@ -121,14 +121,30 @@ export function PatientSummaryPrintSheet({
           Clinical Case Summary & Chief Complaints
         </h3>
         
+        {caseHistory?.diagnosis && (
+          <div className="mb-2 p-1.5 rounded bg-emerald-50 border border-emerald-200 text-xs">
+            <span className="font-bold text-emerald-800 uppercase text-[10px] tracking-wider block">Clinical Diagnosis:</span>
+            <span className="font-bold text-slate-900">{caseHistory.diagnosis}</span>
+          </div>
+        )}
+
         {sortedComplaints.length > 0 ? (
           <div className="mb-3">
             <span className="font-semibold text-[11px] text-slate-700 block mb-1">Chief Complaints History:</span>
             <ul className="list-disc list-inside space-y-1 text-xs text-slate-800">
               {sortedComplaints.slice(0, 5).map((c) => (
-                <li key={c.id}>
-                  <span className="font-medium">{c.complaint}</span>
-                  <span className="text-slate-500 text-[10px] ml-2">({c.createdAt.slice(0, 10)})</span>
+                <li key={c.id} className="mb-1">
+                  <div>
+                    <span className="font-medium">{c.complaint}</span>
+                    <span className="text-slate-500 text-[10px] ml-2">({c.createdAt.slice(0, 10)})</span>
+                  </div>
+                  {(Boolean(c.better?.length) || Boolean(c.worse?.length) || Boolean(c.thermal)) && (
+                    <div className="text-[10px] text-slate-600 pl-2">
+                      {c.better && c.better.length > 0 ? <span>&lt; Better: {c.better.join(", ")} </span> : null}
+                      {c.worse && c.worse.length > 0 ? <span>| &gt; Worse: {c.worse.join(", ")} </span> : null}
+                      {c.thermal ? <span>| Thermal: {c.thermal}</span> : null}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

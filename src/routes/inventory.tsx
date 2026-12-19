@@ -49,6 +49,9 @@ import {
   BOTTLE_POTENCIES,
   TABLET_POTENCIES,
   GLOBULES_POTENCIES,
+  ML_POTENCIES,
+  DROPS_POTENCIES,
+  isMlForm,
   isPotencyApplicable,
   isBrandApplicable,
   getPotencyOptions,
@@ -130,6 +133,8 @@ function Inventory() {
     const set = new Set<string>();
     MEDICINE_POTENCIES.forEach((p) => set.add(p));
     GLOBULES_POTENCIES.filter((p) => p !== "Other").forEach((p) => set.add(p));
+    ML_POTENCIES.filter((p) => p !== "Other" && p !== "None").forEach((p) => set.add(p));
+    DROPS_POTENCIES.filter((p) => p !== "Other" && p !== "None").forEach((p) => set.add(p));
     for (const m of medicines) {
       if (!m) continue;
       const p = (m.potency || "").trim();
@@ -199,7 +204,16 @@ function Inventory() {
         pot = "Other";
         custom = m.potency;
       } else {
-        pot = formType === "Tablet" ? "None" : formType === "Globules" ? "1 drum" : "Q";
+        pot =
+          formType === "Tablet"
+            ? "None"
+            : formType === "Globules"
+            ? "1 drum"
+            : isMlForm(formType)
+            ? formType === "Drops"
+              ? "30ml"
+              : "100ml"
+            : "Q";
       }
     }
 
@@ -223,6 +237,7 @@ function Inventory() {
         formType: newType,
         brand: "",
         potency: isCurrentValid ? prev.potency : "Q",
+        customPotency: isCurrentValid ? prev.customPotency : "",
       }));
     } else if (newType === "Tablet") {
       const isCurrentValid = (TABLET_POTENCIES as readonly string[]).includes(form.potency);
@@ -231,6 +246,7 @@ function Inventory() {
         formType: newType,
         brand: "",
         potency: isCurrentValid ? prev.potency : "None",
+        customPotency: isCurrentValid ? prev.customPotency : "",
       }));
     } else if (newType === "Globules") {
       const isCurrentValid = (GLOBULES_POTENCIES as readonly string[]).includes(form.potency);
@@ -239,6 +255,17 @@ function Inventory() {
         formType: newType,
         brand: "",
         potency: isCurrentValid ? prev.potency : "1 drum",
+        customPotency: isCurrentValid ? prev.customPotency : "",
+      }));
+    } else if (isMlForm(newType)) {
+      const opts = getPotencyOptions(newType);
+      const isCurrentValid = (opts as readonly string[]).includes(form.potency);
+      setForm((prev) => ({
+        ...prev,
+        formType: newType,
+        brand: "",
+        potency: isCurrentValid ? prev.potency : newType === "Drops" ? "30ml" : "100ml",
+        customPotency: isCurrentValid ? prev.customPotency : "",
       }));
     } else {
       // For other form/type: neither potency nor brand appear!
@@ -270,16 +297,16 @@ function Inventory() {
     if (isPotencyApplicable(form.formType)) {
       if (form.potency === "Other") {
         finalPotency = form.customPotency.trim();
-        if (!finalPotency && form.formType !== "Tablet") {
-          toast.error(`Please type a manual potency for ${form.formType}`);
+        if (!finalPotency && form.formType !== "Tablet" && !isMlForm(form.formType)) {
+          toast.error(`Please type a manual ${isMlForm(form.formType) ? "ML / volume" : "potency"} for ${form.formType}`);
           return;
         }
       } else if (form.potency === "None") {
         finalPotency = "";
       } else {
         finalPotency = form.potency.trim();
-        if (!finalPotency && form.formType !== "Tablet") {
-          toast.error(`Please select a potency for ${form.formType}`);
+        if (!finalPotency && form.formType !== "Tablet" && !isMlForm(form.formType)) {
+          toast.error(`Please select a ${isMlForm(form.formType) ? "ML / volume" : "potency"} for ${form.formType}`);
           return;
         }
       }
@@ -287,7 +314,10 @@ function Inventory() {
       // Other forms: potency does not appear
       finalPotency = "";
     }
-    finalPotency = normalizeMedicinePotency(finalPotency);
+    if (isMlForm(form.formType) && /^\d+(?:\.\d+)?$/.test(finalPotency)) {
+      finalPotency = `${finalPotency}ml`;
+    }
+    finalPotency = normalizeMedicinePotency(finalPotency, form.formType);
 
     const numStock = Number(form.stock);
     if (isNaN(numStock) || numStock < 0) {
@@ -427,11 +457,11 @@ function Inventory() {
 
             {/* Potency Filter */}
             <Select value={potencyFilter} onValueChange={setPotencyFilter}>
-              <SelectTrigger className="w-[140px] rounded-xl">
-                <SelectValue placeholder="Potency" />
+              <SelectTrigger className="w-[150px] rounded-xl">
+                <SelectValue placeholder="Potency / ML" />
               </SelectTrigger>
               <SelectContent className="max-h-72">
-                <SelectItem value="all">All Potency</SelectItem>
+                <SelectItem value="all">All Potency / ML</SelectItem>
                 {allAvailablePotencies.map((p) => (
                   <SelectItem key={p} value={p}>{p}</SelectItem>
                 ))}
@@ -460,7 +490,7 @@ function Inventory() {
               <thead className="border-b bg-muted/30 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3.5">Medicine Name</th>
-                  <th className="px-3 py-3.5">Potency</th>
+                  <th className="px-3 py-3.5">Potency / ML</th>
                   <th className="px-3 py-3.5">Form / Type</th>
                   <th className="px-4 py-3.5 text-right">Stock</th>
                   <th className="px-4 py-3.5 text-right">Price</th>
@@ -730,21 +760,21 @@ function Inventory() {
               </Select>
             </div>
 
-            {/* 2. Potency (Conditionally rendered: ONLY appears if Form/Type is Bottle or Tablet) */}
+            {/* 2. Potency / ML (Conditionally rendered: appears for Bottle, Tablet, Globules, and ML items like Syrup, Tonic, Drops, Oil, etc.) */}
             {isPotencyApplicable(form.formType) && (
               <div className="space-y-2 rounded-xl border border-primary/20 bg-primary-soft/30 p-3 animate-in fade-in slide-in-from-top-1 duration-200">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <Label className="text-xs font-medium">
-                      Potency for {form.formType}{" "}
-                      {form.formType === "Tablet" ? (
+                      {isMlForm(form.formType) ? `ML (Volume) for ${form.formType}` : `Potency for ${form.formType}`}{" "}
+                      {form.formType === "Tablet" || isMlForm(form.formType) ? (
                         <span className="text-muted-foreground font-normal">(Optional)</span>
                       ) : (
                         <span className="text-destructive">*</span>
                       )}
                     </Label>
                     <span className="text-[10px] text-muted-foreground">
-                      {form.formType === "Tablet"
+                      {form.formType === "Tablet" || isMlForm(form.formType)
                         ? "Optional — select or leave blank"
                         : "Select option or choose Other"}
                     </span>
@@ -755,7 +785,13 @@ function Inventory() {
                   >
                     <SelectTrigger className="rounded-xl bg-background">
                       <SelectValue
-                        placeholder={form.formType === "Tablet" ? "None / Optional" : "Select Potency"}
+                        placeholder={
+                          isMlForm(form.formType)
+                            ? "Select ML / Volume (e.g. 100ml)"
+                            : form.formType === "Tablet"
+                            ? "None / Optional"
+                            : "Select Potency"
+                        }
                       />
                     </SelectTrigger>
                     <SelectContent>
@@ -764,7 +800,7 @@ function Inventory() {
                           {p === "Other"
                             ? "Other (to type manually)"
                             : p === "None"
-                            ? "None (No Potency)"
+                            ? "None (No Potency / ML)"
                             : p}
                         </SelectItem>
                       ))}
@@ -775,8 +811,8 @@ function Inventory() {
                 {form.potency === "Other" && (
                   <div className="space-y-1.5 pt-1 animate-in fade-in duration-150">
                     <Label htmlFor="m-custom-potency" className="text-[11px] font-medium text-foreground">
-                      Type Manual Potency{" "}
-                      {form.formType === "Tablet" ? (
+                      {isMlForm(form.formType) ? "Type Manual ML / Volume" : "Type Manual Potency"}{" "}
+                      {form.formType === "Tablet" || isMlForm(form.formType) ? (
                         <span className="text-muted-foreground font-normal">(Optional)</span>
                       ) : (
                         <span className="text-destructive">*</span>
@@ -787,7 +823,9 @@ function Inventory() {
                       value={form.customPotency}
                       onChange={(e) => setForm({ ...form, customPotency: e.target.value })}
                       placeholder={
-                        form.formType === "Tablet"
+                        isMlForm(form.formType)
+                          ? "e.g. 100ml, 450ml, 250ml..."
+                          : form.formType === "Tablet"
                           ? "e.g. 12X, 30X, 200X..."
                           : form.formType === "Globules"
                           ? "e.g. 1 drum, 2 drum, 3 drum, size 40..."

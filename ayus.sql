@@ -78,12 +78,19 @@ CREATE TABLE IF NOT EXISTS visits (
 
 -- ─── Chief Complaints (Chronological Clinical History) ────────────
 CREATE TABLE IF NOT EXISTS chief_complaints (
-  id         CHAR(36) PRIMARY KEY DEFAULT (UUID()),
-  patient_id CHAR(36) NOT NULL,
-  visit_id   CHAR(36) NULL,
-  complaint  TEXT     NOT NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
+  id                CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+  patient_id        CHAR(36) NOT NULL,
+  visit_id          CHAR(36) NULL,
+  complaint         TEXT     NOT NULL,
+  better            JSON     NULL,
+  worse             JSON     NULL,
+  diet              TEXT     NULL,
+  sleep             TEXT     NULL,
+  thermal           TEXT     NULL,
+  mentals           TEXT     NULL,
+  physical_generals TEXT     NULL,
+  created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at        DATETIME NULL ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_patient_created (patient_id, created_at),
   FOREIGN KEY (patient_id) REFERENCES patients(id) ON DELETE CASCADE,
   FOREIGN KEY (visit_id) REFERENCES visits(id) ON DELETE SET NULL

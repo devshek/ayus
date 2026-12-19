@@ -223,6 +223,9 @@ export function buildRegistrationMessage(params: RegistrationMessageParams): str
 
 export interface PrescriptionMessageItem {
   medicineName: string;
+  type?: string;
+  composition?: string;
+  showComposition?: boolean;
   potency?: string;
   dosage?: string;
   frequency?: string;
@@ -259,8 +262,12 @@ export function buildPrescriptionMessage(params: PrescriptionMessageParams): str
   ];
 
   params.items.forEach((item, index) => {
+    const isCompound = item.type === "compound";
     const medHeader = item.potency ? `${item.medicineName} ${item.potency}` : item.medicineName;
     lines.push(`${index + 1}. ${medHeader}`);
+    if (isCompound && item.composition && item.composition.trim() && item.showComposition !== false) {
+      lines.push(`   Composition: ${item.composition.trim()}`);
+    }
     if (item.dosage) {
       lines.push(`   Dosage: ${item.dosage}`);
     }
@@ -358,6 +365,55 @@ export function buildBillingMessage(params: BillingMessageParams): string {
   lines.push(`Discount: ₹${params.discount ?? 0}`);
   lines.push("");
   lines.push(`Total Amount: ₹${params.totalAmount}`);
+  lines.push("");
+  lines.push(`Thank you for choosing ${clinic}.`);
+
+  return lines.join("\n");
+}
+
+export interface FollowUpReminderMessageParams {
+  clinicName?: string;
+  doctorName?: string;
+  clinicPhone?: string;
+  patientName: string;
+  regNo?: string;
+  dueDate: string;
+  reason?: string;
+}
+
+export function buildFollowUpReminderMessage(params: FollowUpReminderMessageParams): string {
+  const clinic = (params.clinicName || "Dr. Ayus Homoeopathy Hospital").trim();
+  const patient = (params.patientName || "Patient").trim();
+
+  const lines: string[] = [
+    clinic,
+    "",
+    `Dear ${patient},`,
+    "",
+    "This is a reminder regarding your upcoming follow-up consultation.",
+    "",
+  ];
+
+  if (params.regNo && params.regNo.trim()) {
+    lines.push(`Registration ID: ${params.regNo.trim()}`);
+  }
+  lines.push(`Patient Name: ${patient}`);
+  lines.push(`Follow-up Due Date: ${formatWhatsAppDate(params.dueDate)}`);
+
+  if (params.reason && params.reason.trim()) {
+    lines.push(`Reason: ${params.reason.trim()}`);
+  }
+
+  lines.push("");
+  if (params.doctorName && params.doctorName.trim()) {
+    lines.push(`Doctor: ${params.doctorName.trim()}`);
+  }
+  if (params.clinicPhone && params.clinicPhone.trim()) {
+    lines.push(`Hospital Phone: ${params.clinicPhone.trim()}`);
+  }
+
+  lines.push("");
+  lines.push("Please visit the clinic or contact us to confirm your consultation timing.");
   lines.push("");
   lines.push(`Thank you for choosing ${clinic}.`);
 

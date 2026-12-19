@@ -10,6 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { can, useClinic } from "@/store/clinic";
 import { formatDate, initials, todayISO } from "@/lib/format";
+import { WhatsAppIcon } from "@/components/WhatsAppIcon";
+import { buildFollowUpReminderMessage, openWhatsAppMessage } from "@/lib/whatsapp";
+import type { FollowUp, Patient } from "@/data/types";
 
 export const Route = createFileRoute("/follow-ups")({
   head: () => ({
@@ -28,7 +31,7 @@ export const Route = createFileRoute("/follow-ups")({
 });
 
 function FollowUps() {
-  const { followUps, patients, visits, role, setFollowUpStatus } = useClinic();
+  const { followUps, patients, visits, role, setFollowUpStatus, settings } = useClinic();
   const editable = can(role, "followUp") === "full";
   const [tab, setTab] = useState("today");
   const today = todayISO();
@@ -42,6 +45,23 @@ function FollowUps() {
   });
 
   const nameOf = (id: string) => patients.find((p) => p.id === id);
+
+  const handleSendWhatsAppReminder = (f: FollowUp, p?: Patient) => {
+    if (!p) {
+      toast.error("Patient details not found.");
+      return;
+    }
+    const message = buildFollowUpReminderMessage({
+      clinicName: settings.clinicName,
+      doctorName: settings.doctorName,
+      clinicPhone: settings.phone,
+      patientName: p.name,
+      regNo: p.regNo,
+      dueDate: f.dueDate,
+      reason: f.reason,
+    });
+    openWhatsAppMessage(p.phone, message);
+  };
 
   return (
     <>
@@ -74,19 +94,24 @@ function FollowUps() {
                 .filter((v) => v.patientId === f.patientId)
                 .sort((a, b) => b.date.localeCompare(a.date))[0];
               return (
-                <div key={f.id} className="flex flex-wrap items-center gap-4 rounded-xl border p-4">
+                <div key={f.id} className="flex flex-wrap items-center gap-4 rounded-xl border p-4 bg-card hover:bg-muted/10 transition-colors">
                   <Avatar className="h-10 w-10">
                     <AvatarFallback className="bg-primary-soft text-xs text-primary-soft-foreground">
                       {initials(p?.name ?? "P")}
                     </AvatarFallback>
                   </Avatar>
                   <div className="min-w-[10rem] flex-1">
-                    <Link to="/patients/$id" params={{ id: f.patientId }} className="font-medium hover:underline">
+                    <Link to="/patients/$id" params={{ id: f.patientId }} className="font-medium hover:underline text-foreground">
                       {p?.name}
                     </Link>
                     <p className="text-xs text-muted-foreground">
-                      {f.reason} · last visit {lastVisit ? formatDate(lastVisit.date) : "—"}
+                      {f.reason || "Follow-up checkup"} · last visit {lastVisit ? formatDate(lastVisit.date) : "—"}
                     </p>
+                    {p?.phone && (
+                      <p className="text-[11px] text-muted-foreground font-mono">
+                        Ph: {p.phone}
+                      </p>
+                    )}
                   </div>
                   <Badge
                     variant="outline"
@@ -103,40 +128,55 @@ function FollowUps() {
                     {f.status === "Pending" ? `Due ${formatDate(f.dueDate)}` : f.status}
                   </Badge>
 
-                  {editable && f.status === "Pending" && (
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setFollowUpStatus(f.id, "Completed");
-                          toast.success("Follow-up completed");
-                        }}
-                      >
-                        <CheckCircle2 className="mr-1.5 h-4 w-4 text-success" /> Completed
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setFollowUpStatus(f.id, "Missed");
-                          toast("Marked as missed");
-                        }}
-                      >
-                        <XCircle className="mr-1.5 h-4 w-4 text-destructive" /> Missed
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setFollowUpStatus(f.id, "Cancelled");
-                          toast("Follow-up cancelled");
-                        }}
-                      >
-                        <Ban className="mr-1.5 h-4 w-4 text-muted-foreground" /> Cancel
-                      </Button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      className="h-8 text-xs rounded-xl bg-[#25D366] text-white hover:bg-[#20ba5a] active:bg-[#1da851] font-medium shadow-xs inline-flex items-center gap-1.5"
+                      title="Send WhatsApp Follow-up Reminder"
+                      onClick={() => handleSendWhatsAppReminder(f, p)}
+                    >
+                      <WhatsAppIcon className="h-3.5 w-3.5 fill-current" />
+                      WhatsApp Reminder
+                    </Button>
+
+                    {editable && f.status === "Pending" && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 text-xs rounded-xl"
+                          onClick={() => {
+                            setFollowUpStatus(f.id, "Completed");
+                            toast.success("Follow-up completed");
+                          }}
+                        >
+                          <CheckCircle2 className="mr-1.5 h-4 w-4 text-success" /> Completed
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-xs rounded-xl"
+                          onClick={() => {
+                            setFollowUpStatus(f.id, "Missed");
+                            toast("Marked as missed");
+                          }}
+                        >
+                          <XCircle className="mr-1.5 h-4 w-4 text-destructive" /> Missed
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 text-xs rounded-xl"
+                          onClick={() => {
+                            setFollowUpStatus(f.id, "Cancelled");
+                            toast("Follow-up cancelled");
+                          }}
+                        >
+                          <Ban className="mr-1.5 h-4 w-4 text-muted-foreground" /> Cancel
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             })}

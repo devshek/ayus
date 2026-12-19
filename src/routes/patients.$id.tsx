@@ -32,7 +32,7 @@ import {
   ExternalLink,
   ChevronDown,
 } from "lucide-react";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
@@ -76,9 +76,10 @@ import {
   parseISTDateTime,
   istToUtcString,
 } from "@/lib/format";
-import type { Bill, CaseHistory, Prescription, ChiefComplaint, Visit, PrescriptionItem, FollowUp, Medicine } from "@/data/types";
+import { isMlForm, type Bill, type CaseHistory, type Prescription, type ChiefComplaint, type Visit, type PrescriptionItem, type PrescriptionItemType, type FollowUp, type Medicine } from "@/data/types";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
-import { buildRegistrationMessage, openWhatsAppMessage } from "@/lib/whatsapp";
+import { WhatsAppIcon } from "@/components/WhatsAppIcon";
+import { buildRegistrationMessage, buildFollowUpReminderMessage, openWhatsAppMessage } from "@/lib/whatsapp";
 import { PrescriptionPrintSheet, parseClinicalNotes, serializeClinicalNotes } from "@/components/PrescriptionPrintSheet";
 import { BillPrintSheet } from "@/components/BillPrintSheet";
 import { PatientSummaryPrintSheet } from "@/components/PatientSummaryPrintSheet";
@@ -109,6 +110,7 @@ export const Route = createFileRoute("/patients/$id")({
 });
 
 const EMPTY_CH: CaseHistory = {
+  diagnosis: "",
   chiefComplaint: "",
   presentIllness: "",
   pastHistory: "",
@@ -125,19 +127,23 @@ const EMPTY_CH: CaseHistory = {
 
 const uid = () => Math.random().toString(36).slice(2, 9);
 
-function blankRxRow(): PrescriptionItem {
+function blankRxRow(type: PrescriptionItemType = "stock"): PrescriptionItem {
   return {
     id: uid(),
+    type,
     medicineId: "",
     medicineName: "",
     brand: "",
-    formType: "Bottle",
-    potency: "30CH",
-    dosage: "5 drops",
+    formType: type === "compound" ? "" : "Bottle",
+    potency: type === "compound" ? "" : "30CH",
+    dosage: type === "compound" ? "1 dose" : "5 drops",
     frequency: "3 times/day",
     duration: "5 days",
     quantity: 1,
     instructions: "Before food",
+    composition: "",
+    showComposition: true,
+    price: undefined,
   };
 }
 
@@ -224,7 +230,12 @@ function PatientProfile() {
   const [followUpDate, setFollowUpDate] = useState("");
   const [followUpReason, setFollowUpReason] = useState("");
 
-  const [ch, setCh] = useState<CaseHistory>(caseHistories[id] ?? EMPTY_CH);
+  const [ch, setCh] = useState<CaseHistory>(() => ({ ...EMPTY_CH, ...(caseHistories[id] ?? {}) }));
+  useEffect(() => {
+    if (caseHistories[id]) {
+      setCh({ ...EMPTY_CH, ...caseHistories[id] });
+    }
+  }, [caseHistories[id]]);
   const [draft, setDraft] = useState(patient);
 
   const [printingRx, setPrintingRx] = useState<Prescription | null>(null);
@@ -244,11 +255,27 @@ function PatientProfile() {
   const [selectedVisitId, setSelectedVisitId] = useState<string>("");
   const [complaintDate, setComplaintDate] = useState<string>(() => getNowIST().date);
   const [complaintTime, setComplaintTime] = useState<string>(() => getNowIST().time);
+  const [complaintBetter, setComplaintBetter] = useState<string[]>([]);
+  const [complaintWorse, setComplaintWorse] = useState<string[]>([]);
+  const [complaintDiet, setComplaintDiet] = useState("");
+  const [complaintSleep, setComplaintSleep] = useState("");
+  const [complaintThermal, setComplaintThermal] = useState("");
+  const [complaintMentals, setComplaintMentals] = useState("");
+  const [complaintPhysicalGenerals, setComplaintPhysicalGenerals] = useState("");
+
   const [editingComplaint, setEditingComplaint] = useState<ChiefComplaint | null>(null);
   const [editText, setEditText] = useState("");
   const [editVisitId, setEditVisitId] = useState<string>("");
   const [editDate, setEditDate] = useState<string>("");
   const [editTime, setEditTime] = useState<string>("");
+  const [editBetter, setEditBetter] = useState<string[]>([]);
+  const [editWorse, setEditWorse] = useState<string[]>([]);
+  const [editDiet, setEditDiet] = useState("");
+  const [editSleep, setEditSleep] = useState("");
+  const [editThermal, setEditThermal] = useState("");
+  const [editMentals, setEditMentals] = useState("");
+  const [editPhysicalGenerals, setEditPhysicalGenerals] = useState("");
+
   const [deletingComplaint, setDeletingComplaint] = useState<ChiefComplaint | null>(null);
   const [complaintSearch, setComplaintSearch] = useState("");
 
@@ -286,7 +313,7 @@ function PatientProfile() {
     setNvCustomFee(isFirstVisit ? (settings.consultationFee ?? 400) : (settings.followUpFee ?? 250));
     setNvComplaint("");
     setNvNotes("");
-    setNvDiagnosis("");
+    setNvDiagnosis(caseHistories[patient.id]?.diagnosis || "");
     setNvSpecialInstructions("");
     setNvPaymentStatus("Paid");
     setNvPaymentMode("Cash");
@@ -335,7 +362,11 @@ function PatientProfile() {
       notes: notesStr,
     });
 
-    const validRxItems = nvIncludeRx ? nvRxItems.filter((i) => Boolean(i.medicineId)) : [];
+    const validRxItems = nvIncludeRx
+      ? nvRxItems.filter((i) =>
+          i.type === "compound" ? Boolean(i.medicineName?.trim()) : Boolean(i.medicineId)
+        )
+      : [];
     let createdBill: Bill | null = null;
     let createdRx: Prescription | null = null;
 
@@ -409,6 +440,20 @@ function PatientProfile() {
       patientName: patient.name,
       regNo: patient.regNo,
       registrationDate: patient.registeredOn,
+    });
+    openWhatsAppMessage(patient.phone, message);
+  };
+
+  const handleSendFollowUpReminder = (f: FollowUp) => {
+    if (!patient) return;
+    const message = buildFollowUpReminderMessage({
+      clinicName: settings.clinicName,
+      doctorName: settings.doctorName,
+      clinicPhone: settings.phone,
+      patientName: patient.name,
+      regNo: patient.regNo,
+      dueDate: f.dueDate,
+      reason: f.reason,
     });
     openWhatsAppMessage(patient.phone, message);
   };
@@ -518,7 +563,17 @@ function PatientProfile() {
     let list = pComplaints;
     if (complaintSearch.trim()) {
       const q = complaintSearch.toLowerCase().trim();
-      list = list.filter((c) => c.complaint.toLowerCase().includes(q));
+      list = list.filter(
+        (c) =>
+          c.complaint.toLowerCase().includes(q) ||
+          (c.better && c.better.some((b) => b.toLowerCase().includes(q))) ||
+          (c.worse && c.worse.some((w) => w.toLowerCase().includes(q))) ||
+          (c.diet && c.diet.toLowerCase().includes(q)) ||
+          (c.sleep && c.sleep.toLowerCase().includes(q)) ||
+          (c.thermal && c.thermal.toLowerCase().includes(q)) ||
+          (c.mentals && c.mentals.toLowerCase().includes(q)) ||
+          (c.physicalGenerals && c.physicalGenerals.toLowerCase().includes(q)),
+      );
     }
     return list;
   }, [pComplaints, complaintSearch]);
@@ -794,6 +849,18 @@ function PatientProfile() {
                   </div>
                 </dl>
 
+                {/* Case History Clinical Diagnosis Box */}
+                {caseHistories[id]?.diagnosis && (
+                  <div className="mt-3 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+                      <Stethoscope className="h-3.5 w-3.5" /> Clinical Diagnosis
+                    </span>
+                    <p className="mt-1 text-sm font-semibold text-foreground">
+                      {caseHistories[id].diagnosis}
+                    </p>
+                  </div>
+                )}
+
                 {/* Latest Chief Complaint Box */}
                 {pComplaints[0] && (
                   <div className="mt-3 p-3 rounded-xl bg-primary/5 border border-primary/20">
@@ -939,6 +1006,13 @@ function PatientProfile() {
                     setSelectedVisitId("");
                     setComplaintDate(getNowIST().date);
                     setComplaintTime(getNowIST().time);
+                    setComplaintBetter([]);
+                    setComplaintWorse([]);
+                    setComplaintDiet("");
+                    setComplaintSleep("");
+                    setComplaintThermal("");
+                    setComplaintMentals("");
+                    setComplaintPhysicalGenerals("");
                     setComplaintDialogOpen(true);
                   }}
                 >
@@ -953,57 +1027,140 @@ function PatientProfile() {
                 No chief complaints recorded yet. Click &quot;Add Chief Complaint&quot; above to log the patient&apos;s symptoms.
               </div>
             ) : (
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {filteredComplaints.map((c) => {
                   const linkedVisit = visits.find((v) => v.id === c.visitId);
+                  const hasGeneralsOrModalities = Boolean(
+                    c.better?.length ||
+                    c.worse?.length ||
+                    c.diet ||
+                    c.sleep ||
+                    c.thermal ||
+                    c.mentals ||
+                    c.physicalGenerals,
+                  );
                   return (
                     <div
                       key={c.id}
-                      className="p-3.5 rounded-xl border bg-secondary/30 flex items-start justify-between gap-3 hover:bg-secondary/50 transition-colors"
+                      className="p-4 rounded-xl border bg-secondary/20 hover:bg-secondary/40 shadow-xs transition-colors space-y-3"
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-foreground">
-                            {formatComplaintDateTime(c.createdAt)}
-                          </span>
-                          {linkedVisit ? (
-                            <Badge variant="outline" className="text-[10px] bg-primary/5 text-primary border-primary/30">
-                              Visit: {formatDate(linkedVisit.date)} ({linkedVisit.type})
-                            </Badge>
-                          ) : (
-                            <Badge variant="secondary" className="text-[10px]">
-                              General Consultation
-                            </Badge>
-                          )}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-bold text-foreground">
+                              {formatComplaintDateTime(c.createdAt)}
+                            </span>
+                            {linkedVisit ? (
+                              <Badge variant="outline" className="text-[10px] bg-primary/5 text-primary border-primary/30">
+                                Visit: {formatDate(linkedVisit.date)} ({linkedVisit.type})
+                              </Badge>
+                            ) : (
+                              <Badge variant="secondary" className="text-[10px]">
+                                General Consultation
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-sm font-semibold text-foreground whitespace-pre-wrap mt-1">{c.complaint}</p>
                         </div>
-                        <p className="text-sm text-foreground font-medium whitespace-pre-wrap">{c.complaint}</p>
+
+                        {isDoctor && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                              title="Edit complaint"
+                              onClick={() => {
+                                setEditingComplaint(c);
+                                setEditText(c.complaint);
+                                setEditVisitId(c.visitId || "");
+                                const ist = parseISTDateTime(c.createdAt);
+                                setEditDate(ist.date);
+                                setEditTime(ist.time);
+                                setEditBetter(c.better || []);
+                                setEditWorse(c.worse || []);
+                                setEditDiet(c.diet || "");
+                                setEditSleep(c.sleep || "");
+                                setEditThermal(c.thermal || "");
+                                setEditMentals(c.mentals || "");
+                                setEditPhysicalGenerals(c.physicalGenerals || "");
+                              }}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                              title="Delete complaint"
+                              onClick={() => setDeletingComplaint(c)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        )}
                       </div>
 
-                      {isDoctor && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                            onClick={() => {
-                              setEditingComplaint(c);
-                              setEditText(c.complaint);
-                              setEditVisitId(c.visitId || "");
-                              const ist = parseISTDateTime(c.createdAt);
-                              setEditDate(ist.date);
-                              setEditTime(ist.time);
-                            }}
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                            onClick={() => setDeletingComplaint(c)}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
+                      {/* Modalities & Generals Display */}
+                      {hasGeneralsOrModalities && (
+                        <div className="pt-2 border-t border-border/50 text-xs space-y-2">
+                          {(Boolean(c.better?.length) || Boolean(c.worse?.length)) && (
+                            <div className="flex flex-wrap gap-2 items-center">
+                              {c.better && c.better.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">&lt; Better:</span>
+                                  {c.better.map((b, i) => (
+                                    <Badge key={i} variant="outline" className="text-[10px] bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
+                                      {b}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                              {c.worse && c.worse.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="text-[10px] font-bold text-rose-700 dark:text-rose-400">&gt; Worse:</span>
+                                  {c.worse.map((w, i) => (
+                                    <Badge key={i} variant="outline" className="text-[10px] bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800">
+                                      {w}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-[11px] bg-muted/30 p-2.5 rounded-lg border border-border/40">
+                            {c.thermal && (
+                              <div>
+                                <span className="font-semibold text-muted-foreground block text-[10px] uppercase">Thermal Reaction</span>
+                                <span className="text-foreground">{c.thermal}</span>
+                              </div>
+                            )}
+                            {c.diet && (
+                              <div>
+                                <span className="font-semibold text-muted-foreground block text-[10px] uppercase">Diet &amp; Cravings</span>
+                                <span className="text-foreground">{c.diet}</span>
+                              </div>
+                            )}
+                            {c.sleep && (
+                              <div>
+                                <span className="font-semibold text-muted-foreground block text-[10px] uppercase">Sleep &amp; Dreams</span>
+                                <span className="text-foreground">{c.sleep}</span>
+                              </div>
+                            )}
+                            {c.mentals && (
+                              <div className="sm:col-span-2">
+                                <span className="font-semibold text-muted-foreground block text-[10px] uppercase">Mental &amp; Emotional</span>
+                                <span className="text-foreground">{c.mentals}</span>
+                              </div>
+                            )}
+                            {c.physicalGenerals && (
+                              <div className="sm:col-span-2 md:col-span-3">
+                                <span className="font-semibold text-muted-foreground block text-[10px] uppercase">Physical Generals &amp; Notes</span>
+                                <span className="text-foreground whitespace-pre-wrap">{c.physicalGenerals}</span>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1040,6 +1197,19 @@ function PatientProfile() {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2 sm:col-span-2">
+                <Label className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <Stethoscope className="h-4 w-4 text-emerald-600" /> Diagnosis
+                </Label>
+                <Input
+                  value={ch.diagnosis ?? ""}
+                  disabled={!isDoctor}
+                  onChange={(e) => setCh({ ...ch, diagnosis: e.target.value })}
+                  placeholder="Clinical diagnosis, homeopathic miasm, chronic pathology (e.g. Chronic Migraine, Allergic Rhinitis, Psoriasis)..."
+                  className="font-medium"
+                />
+              </div>
+
               <div className="space-y-2 sm:col-span-2">
                 <Label>Present Illness &amp; Onset</Label>
                 <Textarea
@@ -1602,17 +1772,27 @@ function PatientProfile() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/60">
-                          {rx.items.map((it, i) => (
-                            <tr key={i} className="hover:bg-secondary/20">
-                              <td className="p-2 font-semibold text-foreground">{it.medicineName}</td>
-                              <td className="p-2 font-mono text-primary font-medium">{it.potency}</td>
-                              <td className="p-2 text-muted-foreground">{it.formType || "Bottle"}</td>
-                              <td className="p-2">{it.dosage}</td>
-                              <td className="p-2">{it.frequency}</td>
-                              <td className="p-2 font-mono">{it.duration}</td>
-                              <td className="p-2 text-muted-foreground">{it.instructions}</td>
-                            </tr>
-                          ))}
+                          {rx.items.map((it, i) => {
+                            const isCompound = it.type === "compound" || (!it.medicineId && Boolean(it.medicineName));
+                            return (
+                              <tr key={i} className="hover:bg-secondary/20">
+                                <td className="p-2 font-semibold text-foreground">
+                                  <span>{it.medicineName}</span>
+                                  {isCompound && it.composition && (
+                                    <p className="text-[11px] font-normal text-muted-foreground mt-0.5">
+                                      <strong className="text-foreground">Comp:</strong> {it.composition}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="p-2 font-mono text-primary font-medium">{it.potency || "—"}</td>
+                                <td className="p-2 text-muted-foreground">{it.formType && it.formType.toLowerCase() !== "compound" ? it.formType : (isCompound ? "—" : "Bottle")}</td>
+                                <td className="p-2">{it.dosage}</td>
+                                <td className="p-2">{it.frequency}</td>
+                                <td className="p-2 font-mono">{it.duration}</td>
+                                <td className="p-2 text-muted-foreground">{it.instructions}</td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -1846,7 +2026,16 @@ function PatientProfile() {
                     <p className="text-xs text-muted-foreground">{f.reason || "General review"}</p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      className="h-8 text-xs rounded-xl bg-[#25D366] text-white hover:bg-[#20ba5a] active:bg-[#1da851] font-medium shadow-xs inline-flex items-center gap-1.5"
+                      title="Send WhatsApp Follow-up Reminder"
+                      onClick={() => handleSendFollowUpReminder(f)}
+                    >
+                      <WhatsAppIcon className="h-3.5 w-3.5 fill-current" />
+                      WhatsApp Reminder
+                    </Button>
                     {f.status === "Pending" && (
                       <Button
                         size="sm"
@@ -1969,103 +2158,272 @@ function PatientProfile() {
 
               {nvIncludeRx && (
                 <div className="space-y-3 bg-secondary/20 p-3.5 rounded-xl border">
-                  {nvRxItems.map((item, index) => (
-                    <div key={item.id} className="p-3 bg-background rounded-xl border space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-muted-foreground uppercase">
-                          Medicine #{index + 1}
-                        </span>
-                        {nvRxItems.length > 1 && (
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-6 w-6 text-muted-foreground hover:text-destructive"
-                            onClick={() => setNvRxItems(nvRxItems.filter((_, i) => i !== index))}
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </Button>
+                  {nvRxItems.map((item, index) => {
+                    const isCompound = item.type === "compound";
+                    return (
+                      <div key={item.id} className="p-3 bg-background rounded-xl border space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 border-b pb-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-bold text-muted-foreground uppercase">
+                              Prescription Type:
+                            </span>
+                            <div className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const updated = [...nvRxItems];
+                                  updated[index] = { ...item, type: "stock" };
+                                  setNvRxItems(updated);
+                                }}
+                                className={cn(
+                                  "rounded px-2.5 py-0.5 text-[11px] font-semibold transition-all",
+                                  !isCompound
+                                    ? "bg-background text-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                                )}
+                              >
+                                Stock
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const updated = [...nvRxItems];
+                                  updated[index] = {
+                                    ...item,
+                                    type: "compound",
+                                    formType: item.formType && item.formType.toLowerCase() !== "compound" ? item.formType : "",
+                                    dosage: item.dosage || "1 dose",
+                                  };
+                                  setNvRxItems(updated);
+                                }}
+                                className={cn(
+                                  "rounded px-2.5 py-0.5 text-[11px] font-semibold transition-all",
+                                  isCompound
+                                    ? "bg-primary text-primary-foreground shadow-xs"
+                                    : "text-muted-foreground hover:text-foreground"
+                                )}
+                              >
+                                Compounds
+                              </button>
+                            </div>
+                            {isCompound && (
+                              <Badge variant="outline" className="border-primary/30 text-primary text-[10px] px-1.5 py-0">
+                                Manual Entry
+                              </Badge>
+                            )}
+                          </div>
+
+                          {nvRxItems.length > 1 && (
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-6 w-6 text-muted-foreground hover:text-destructive"
+                              onClick={() => setNvRxItems(nvRxItems.filter((_, i) => i !== index))}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+
+                        {!isCompound ? (
+                          <div className="grid gap-2 sm:grid-cols-3">
+                            <div className="sm:col-span-2">
+                              <MedicineCombobox
+                                value={item.medicineId}
+                                medicines={medicines}
+                                onChange={(m: Medicine) => {
+                                  const updated = [...nvRxItems];
+                                  updated[index] = {
+                                    ...item,
+                                    type: "stock",
+                                    medicineId: m.id,
+                                    medicineName: m.name,
+                                    potency: m.potency || (isMlForm(m.formType) ? "100ml" : "30CH"),
+                                    formType: m.formType || "Bottle",
+                                  };
+                                  setNvRxItems(updated);
+                                }}
+                              />
+                            </div>
+
+                            <div>
+                              <Input
+                                placeholder="Potency / ML (e.g. 30CH, 100ml)"
+                                value={item.potency}
+                                onChange={(e) => {
+                                  const updated = [...nvRxItems];
+                                  updated[index] = { ...item, potency: e.target.value };
+                                  setNvRxItems(updated);
+                                }}
+                              />
+                            </div>
+
+                            <div>
+                              <Input
+                                placeholder="Dosage (e.g. 5 drops, 2 pills)"
+                                value={item.dosage}
+                                onChange={(e) => {
+                                  const updated = [...nvRxItems];
+                                  updated[index] = { ...item, dosage: e.target.value };
+                                  setNvRxItems(updated);
+                                }}
+                              />
+                            </div>
+
+                            <div>
+                              <Input
+                                placeholder="Frequency (e.g. 3 times/day)"
+                                value={item.frequency}
+                                onChange={(e) => {
+                                  const updated = [...nvRxItems];
+                                  updated[index] = { ...item, frequency: e.target.value };
+                                  setNvRxItems(updated);
+                                }}
+                              />
+                            </div>
+
+                            <div>
+                              <Input
+                                placeholder="Duration (e.g. 7 days)"
+                                value={item.duration}
+                                onChange={(e) => {
+                                  const updated = [...nvRxItems];
+                                  updated[index] = { ...item, duration: e.target.value };
+                                  setNvRxItems(updated);
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="grid gap-2 sm:grid-cols-3">
+                              <div className="sm:col-span-2">
+                                <Input
+                                  placeholder="Compound Name * (e.g. Custom Mixture)"
+                                  value={item.medicineName}
+                                  onChange={(e) => {
+                                    const updated = [...nvRxItems];
+                                    updated[index] = { ...item, medicineName: e.target.value };
+                                    setNvRxItems(updated);
+                                  }}
+                                  className="font-medium text-xs"
+                                />
+                              </div>
+
+                              <div>
+                                <Input
+                                  placeholder="Potency (e.g. 30CH, Q)"
+                                  value={item.potency}
+                                  onChange={(e) => {
+                                    const updated = [...nvRxItems];
+                                    updated[index] = { ...item, potency: e.target.value };
+                                    setNvRxItems(updated);
+                                  }}
+                                />
+                              </div>
+
+                              <div>
+                                <Input
+                                  placeholder="Form (e.g. Bottle, Tablet)"
+                                  value={item.formType ?? ""}
+                                  onChange={(e) => {
+                                    const updated = [...nvRxItems];
+                                    updated[index] = { ...item, formType: e.target.value };
+                                    setNvRxItems(updated);
+                                  }}
+                                />
+                              </div>
+
+                              <div>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  placeholder="Price ₹ (Optional)"
+                                  value={item.price ?? ""}
+                                  onChange={(e) => {
+                                    const updated = [...nvRxItems];
+                                    updated[index] = { ...item, price: e.target.value ? Number(e.target.value) : undefined };
+                                    setNvRxItems(updated);
+                                  }}
+                                />
+                              </div>
+
+                              <div>
+                                <Input
+                                  placeholder="Dosage (e.g. 1 dose, 5 drops)"
+                                  value={item.dosage}
+                                  onChange={(e) => {
+                                    const updated = [...nvRxItems];
+                                    updated[index] = { ...item, dosage: e.target.value };
+                                    setNvRxItems(updated);
+                                  }}
+                                />
+                              </div>
+
+                              <div>
+                                <Input
+                                  placeholder="Frequency (e.g. 3 times/day)"
+                                  value={item.frequency}
+                                  onChange={(e) => {
+                                    const updated = [...nvRxItems];
+                                    updated[index] = { ...item, frequency: e.target.value };
+                                    setNvRxItems(updated);
+                                  }}
+                                />
+                              </div>
+
+                              <div>
+                                <Input
+                                  placeholder="Duration (e.g. 7 days)"
+                                  value={item.duration}
+                                  onChange={(e) => {
+                                    const updated = [...nvRxItems];
+                                    updated[index] = { ...item, duration: e.target.value };
+                                    setNvRxItems(updated);
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="pt-1 border-t border-border/40">
+                              <Textarea
+                                rows={2}
+                                placeholder="Ingredients / Composition (formula details)..."
+                                value={item.composition ?? ""}
+                                onChange={(e) => {
+                                  const updated = [...nvRxItems];
+                                  updated[index] = { ...item, composition: e.target.value };
+                                  setNvRxItems(updated);
+                                }}
+                                className="text-xs resize-y"
+                              />
+                            </div>
+                          </div>
                         )}
                       </div>
+                    );
+                  })}
 
-                      <div className="grid gap-2 sm:grid-cols-3">
-                        <div className="sm:col-span-2">
-                          <MedicineCombobox
-                            value={item.medicineId}
-                            medicines={medicines}
-                            onChange={(m: Medicine) => {
-                              const updated = [...nvRxItems];
-                              updated[index] = {
-                                ...item,
-                                medicineId: m.id,
-                                medicineName: m.name,
-                                potency: m.potency || "30CH",
-                                formType: m.formType || "Bottle",
-                              };
-                              setNvRxItems(updated);
-                            }}
-                          />
-                        </div>
-
-                        <div>
-                          <Input
-                            placeholder="Potency (e.g. 30CH, 200CH)"
-                            value={item.potency}
-                            onChange={(e) => {
-                              const updated = [...nvRxItems];
-                              updated[index] = { ...item, potency: e.target.value };
-                              setNvRxItems(updated);
-                            }}
-                          />
-                        </div>
-
-                        <div>
-                          <Input
-                            placeholder="Dosage (e.g. 5 drops, 2 pills)"
-                            value={item.dosage}
-                            onChange={(e) => {
-                              const updated = [...nvRxItems];
-                              updated[index] = { ...item, dosage: e.target.value };
-                              setNvRxItems(updated);
-                            }}
-                          />
-                        </div>
-
-                        <div>
-                          <Input
-                            placeholder="Frequency (e.g. 3 times/day)"
-                            value={item.frequency}
-                            onChange={(e) => {
-                              const updated = [...nvRxItems];
-                              updated[index] = { ...item, frequency: e.target.value };
-                              setNvRxItems(updated);
-                            }}
-                          />
-                        </div>
-
-                        <div>
-                          <Input
-                            placeholder="Duration (e.g. 7 days)"
-                            value={item.duration}
-                            onChange={(e) => {
-                              const updated = [...nvRxItems];
-                              updated[index] = { ...item, duration: e.target.value };
-                              setNvRxItems(updated);
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="w-full text-xs rounded-xl"
-                    onClick={() => setNvRxItems([...nvRxItems, blankRxRow()])}
-                  >
-                    <Plus className="mr-1.5 h-3.5 w-3.5" /> Add Another Medicine
-                  </Button>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="flex-1 text-xs rounded-xl"
+                      onClick={() => setNvRxItems([...nvRxItems, blankRxRow("stock")])}
+                    >
+                      <Plus className="mr-1.5 h-3.5 w-3.5" /> + Stock Medicine
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="flex-1 text-xs rounded-xl border-primary/40 text-primary hover:bg-primary/5"
+                      onClick={() => setNvRxItems([...nvRxItems, blankRxRow("compound")])}
+                    >
+                      <Plus className="mr-1.5 h-3.5 w-3.5" /> + Compound (Manual)
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>
@@ -2243,6 +2601,60 @@ function PatientProfile() {
                   {fullVisitModal.notes || "None recorded"}
                 </p>
               </div>
+
+              {/* Linked Chief Complaint Modalities in Dossier */}
+              {(() => {
+                const linkedComplaint = pComplaints.find((c) => c.visitId === fullVisitModal.id);
+                if (!linkedComplaint) return null;
+                const hasDetails = Boolean(
+                  linkedComplaint.better?.length ||
+                  linkedComplaint.worse?.length ||
+                  linkedComplaint.diet ||
+                  linkedComplaint.sleep ||
+                  linkedComplaint.thermal ||
+                  linkedComplaint.mentals ||
+                  linkedComplaint.physicalGenerals,
+                );
+                if (!hasDetails) return null;
+                return (
+                  <div className="space-y-2 p-3 rounded-xl border bg-muted/20">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-primary block">
+                      Visit Modalities &amp; Homeopathic Generals
+                    </span>
+                    {(Boolean(linkedComplaint.better?.length) || Boolean(linkedComplaint.worse?.length)) && (
+                      <div className="flex flex-wrap gap-2 items-center">
+                        {linkedComplaint.better && linkedComplaint.better.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">&lt; Better:</span>
+                            {linkedComplaint.better.map((b, i) => (
+                              <Badge key={i} variant="outline" className="text-[10px] bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200">
+                                {b}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+                        {linkedComplaint.worse && linkedComplaint.worse.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[10px] font-bold text-rose-700 dark:text-rose-400">&gt; Worse:</span>
+                            {linkedComplaint.worse.map((w, i) => (
+                              <Badge key={i} variant="outline" className="text-[10px] bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 border-rose-200">
+                                {w}
+                              </Badge>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1">
+                      {linkedComplaint.thermal && <div><strong className="text-muted-foreground">Thermal:</strong> {linkedComplaint.thermal}</div>}
+                      {linkedComplaint.diet && <div><strong className="text-muted-foreground">Diet:</strong> {linkedComplaint.diet}</div>}
+                      {linkedComplaint.sleep && <div><strong className="text-muted-foreground">Sleep:</strong> {linkedComplaint.sleep}</div>}
+                      {linkedComplaint.mentals && <div><strong className="text-muted-foreground">Mentals:</strong> {linkedComplaint.mentals}</div>}
+                      {linkedComplaint.physicalGenerals && <div className="sm:col-span-2"><strong className="text-muted-foreground">Physical Generals:</strong> {linkedComplaint.physicalGenerals}</div>}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Linked Prescription in Dossier */}
               {(() => {
@@ -2500,8 +2912,25 @@ function PatientProfile() {
               />
             </div>
           </div>
-          <DialogFooter>
+          <DialogFooter className="flex flex-col sm:flex-row gap-2">
             <Button variant="outline" onClick={() => setFollowUpOpen(false)}>Cancel</Button>
+            <Button
+              className="bg-[#25D366] text-white hover:bg-[#20ba5a] active:bg-[#1da851] font-medium inline-flex items-center gap-1.5"
+              onClick={() => {
+                if (!followUpDate) {
+                  toast.error("Please select a date");
+                  return;
+                }
+                const reason = followUpReason || "Review checkup";
+                const created = addFollowUp(patient.id, followUpDate, reason);
+                toast.success("Follow-up scheduled");
+                setFollowUpOpen(false);
+                handleSendFollowUpReminder(created);
+              }}
+            >
+              <WhatsAppIcon className="h-4 w-4 fill-current" />
+              Save &amp; WhatsApp Reminder
+            </Button>
             <Button
               onClick={() => {
                 if (!followUpDate) {
@@ -2523,22 +2952,34 @@ function PatientProfile() {
           ADD CHIEF COMPLAINT DIALOG
       ───────────────────────────────────────────────────────────── */}
       <Dialog open={complaintDialogOpen} onOpenChange={setComplaintDialogOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Add Chief Complaint</DialogTitle>
-            <DialogDescription>Log a new symptom or clinical concern for {patient.name}.</DialogDescription>
+            <DialogTitle className="flex items-center gap-2">
+              <Activity className="h-5 w-5 text-primary" /> Add Chief Complaint &amp; Modalities
+            </DialogTitle>
+            <DialogDescription>
+              Log a symptom with visit-specific homeopathic modalities and clinical generals for {patient.name}.
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label>Chief Complaint Description</Label>
-              <Textarea
-                placeholder="Describe the complaint, symptoms, onset..."
-                rows={3}
-                value={newComplaintText}
-                onChange={(e) => setNewComplaintText(e.target.value)}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+            {/* Row 1: Linked Visit, Date, Time */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1.5">
+                <Label>Linked Visit</Label>
+                <Select value={selectedVisitId || "none"} onValueChange={(v) => setSelectedVisitId(v === "none" ? "" : v)}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="General (No Visit)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">General Consultation (Unlinked)</SelectItem>
+                    {visits.map((v) => (
+                      <SelectItem key={v.id} value={v.id}>
+                        {formatDate(v.date)} — {v.type} ({v.complaint ? v.complaint.slice(0, 20) : "Visit"})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <div className="space-y-1.5">
                 <Label>Date (IST)</Label>
                 <Input type="date" value={complaintDate} onChange={(e) => setComplaintDate(e.target.value)} />
@@ -2548,13 +2989,125 @@ function PatientProfile() {
                 <Input type="time" value={complaintTime} onChange={(e) => setComplaintTime(e.target.value)} />
               </div>
             </div>
+
+            {/* Row 2: Chief Complaint Description */}
+            <div className="space-y-1.5">
+              <Label className="font-semibold text-foreground">
+                Chief Complaint Description <span className="text-destructive">*</span>
+              </Label>
+              <Textarea
+                placeholder="Describe the complaint, symptoms, onset, sensation, location..."
+                rows={2}
+                value={newComplaintText}
+                onChange={(e) => setNewComplaintText(e.target.value)}
+              />
+            </div>
+
+            {/* Modalities & Constitutional Generals Section */}
+            <div className="border rounded-xl p-4 bg-muted/20 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b pb-2">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-primary">
+                    Homeopathic Modalities &amp; Generals (For this visit)
+                  </h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    Record modalities and systemic generals specific to this consultation.
+                  </p>
+                </div>
+                {ch && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 text-xs rounded-lg shrink-0"
+                    onClick={() => {
+                      if (ch.better?.length) setComplaintBetter([...ch.better]);
+                      if (ch.worse?.length) setComplaintWorse([...ch.worse]);
+                      if (ch.diet) setComplaintDiet(ch.diet);
+                      if (ch.sleep) setComplaintSleep(ch.sleep);
+                      if (ch.thermal) setComplaintThermal(ch.thermal);
+                      if (ch.mentals) setComplaintMentals(ch.mentals);
+                      if (ch.physicalGenerals) setComplaintPhysicalGenerals(ch.physicalGenerals);
+                      toast.info("Pre-filled from patient's Case History");
+                    }}
+                  >
+                    Copy from Case History
+                  </Button>
+                )}
+              </div>
+
+              {/* Modalities: Better and Worse */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <TagInput
+                  label="Modalities: < Better / Amelioration"
+                  tags={complaintBetter}
+                  onChange={setComplaintBetter}
+                />
+                <TagInput
+                  label="Modalities: > Worse / Aggravation"
+                  tags={complaintWorse}
+                  onChange={setComplaintWorse}
+                />
+              </div>
+
+              {/* Diet & Sleep */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label>Diet &amp; Cravings / Aversions</Label>
+                  <Input
+                    placeholder="Appetite, desires (sweets, spice, salt), thirst, aversions..."
+                    value={complaintDiet}
+                    onChange={(e) => setComplaintDiet(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Sleep &amp; Dreams</Label>
+                  <Input
+                    placeholder="Sleep position, insomnia, waking hours, dreams..."
+                    value={complaintSleep}
+                    onChange={(e) => setComplaintSleep(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {/* Thermal & Mentals */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <Label>Thermal Reaction</Label>
+                  <Input
+                    placeholder="Hot / Chilly / Ambithermal, reaction to seasons/fan/bath..."
+                    value={complaintThermal}
+                    onChange={(e) => setComplaintThermal(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Mental &amp; Emotional Generals</Label>
+                  <Input
+                    placeholder="Temperament, anxieties, mood, fears, sadness..."
+                    value={complaintMentals}
+                    onChange={(e) => setComplaintMentals(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {/* Physical Generals */}
+              <div className="space-y-1.5">
+                <Label>Physical Generals &amp; Clinical Notes</Label>
+                <Textarea
+                  placeholder="Perspiration, tongue, discharges, general physical constitution..."
+                  rows={2}
+                  value={complaintPhysicalGenerals}
+                  onChange={(e) => setComplaintPhysicalGenerals(e.target.value)}
+                />
+              </div>
+            </div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setComplaintDialogOpen(false)}>Cancel</Button>
             <Button
               onClick={() => {
                 if (!newComplaintText.trim()) {
-                  toast.error("Please enter a complaint");
+                  toast.error("Please enter a complaint description");
                   return;
                 }
                 const createdAtUtc = complaintDate ? istToUtcString(complaintDate, complaintTime || "12:00") : undefined;
@@ -2562,13 +3115,223 @@ function PatientProfile() {
                   patientId: patient.id,
                   visitId: selectedVisitId || null,
                   complaint: newComplaintText.trim(),
+                  better: complaintBetter,
+                  worse: complaintWorse,
+                  diet: complaintDiet.trim() || undefined,
+                  sleep: complaintSleep.trim() || undefined,
+                  thermal: complaintThermal.trim() || undefined,
+                  mentals: complaintMentals.trim() || undefined,
+                  physicalGenerals: complaintPhysicalGenerals.trim() || undefined,
                   createdAt: createdAtUtc,
                 });
-                toast.success("Chief complaint added");
+                toast.success("Chief complaint and modalities saved");
                 setComplaintDialogOpen(false);
               }}
             >
               Save Complaint
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ─────────────────────────────────────────────────────────────
+          EDIT CHIEF COMPLAINT DIALOG
+      ───────────────────────────────────────────────────────────── */}
+      <Dialog open={!!editingComplaint} onOpenChange={(open) => !open && setEditingComplaint(null)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Pencil className="h-5 w-5 text-primary" /> Edit Chief Complaint &amp; Modalities
+            </DialogTitle>
+            <DialogDescription>
+              Update symptoms, homeopathic modalities, and clinical generals for {patient.name}.
+            </DialogDescription>
+          </DialogHeader>
+          {editingComplaint && (
+            <div className="space-y-4 py-2">
+              {/* Row 1: Linked Visit, Date, Time */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Linked Visit</Label>
+                  <Select value={editVisitId || "none"} onValueChange={(v) => setEditVisitId(v === "none" ? "" : v)}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="General (No Visit)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">General Consultation (Unlinked)</SelectItem>
+                      {visits.map((v) => (
+                        <SelectItem key={v.id} value={v.id}>
+                          {formatDate(v.date)} — {v.type} ({v.complaint ? v.complaint.slice(0, 20) : "Visit"})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Date (IST)</Label>
+                  <Input type="date" value={editDate} onChange={(e) => setEditDate(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Time (IST)</Label>
+                  <Input type="time" value={editTime} onChange={(e) => setEditTime(e.target.value)} />
+                </div>
+              </div>
+
+              {/* Row 2: Chief Complaint Description */}
+              <div className="space-y-1.5">
+                <Label className="font-semibold text-foreground">
+                  Chief Complaint Description <span className="text-destructive">*</span>
+                </Label>
+                <Textarea
+                  placeholder="Describe the complaint..."
+                  rows={2}
+                  value={editText}
+                  onChange={(e) => setEditText(e.target.value)}
+                />
+              </div>
+
+              {/* Modalities & Constitutional Generals Section */}
+              <div className="border rounded-xl p-4 bg-muted/20 space-y-4">
+                <div className="border-b pb-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-primary">
+                    Homeopathic Modalities &amp; Generals (For this visit)
+                  </h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    Edit triggers, thermal reactions, cravings, and mental generals for this entry.
+                  </p>
+                </div>
+
+                {/* Modalities: Better and Worse */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <TagInput
+                    label="Modalities: < Better / Amelioration"
+                    tags={editBetter}
+                    onChange={setEditBetter}
+                  />
+                  <TagInput
+                    label="Modalities: > Worse / Aggravation"
+                    tags={editWorse}
+                    onChange={setEditWorse}
+                  />
+                </div>
+
+                {/* Diet & Sleep */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label>Diet &amp; Cravings / Aversions</Label>
+                    <Input
+                      placeholder="Appetite, desires, thirst, aversions..."
+                      value={editDiet}
+                      onChange={(e) => setEditDiet(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Sleep &amp; Dreams</Label>
+                    <Input
+                      placeholder="Sleep position, insomnia, dreams..."
+                      value={editSleep}
+                      onChange={(e) => setEditSleep(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {/* Thermal & Mentals */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label>Thermal Reaction</Label>
+                    <Input
+                      placeholder="Hot / Chilly / Ambithermal..."
+                      value={editThermal}
+                      onChange={(e) => setEditThermal(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Mental &amp; Emotional Generals</Label>
+                    <Input
+                      placeholder="Temperament, anxieties, mood, fears..."
+                      value={editMentals}
+                      onChange={(e) => setEditMentals(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {/* Physical Generals */}
+                <div className="space-y-1.5">
+                  <Label>Physical Generals &amp; Clinical Notes</Label>
+                  <Textarea
+                    placeholder="Perspiration, tongue, discharges..."
+                    rows={2}
+                    value={editPhysicalGenerals}
+                    onChange={(e) => setEditPhysicalGenerals(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingComplaint(null)}>Cancel</Button>
+            <Button
+              onClick={() => {
+                if (!editingComplaint) return;
+                if (!editText.trim()) {
+                  toast.error("Please enter a complaint description");
+                  return;
+                }
+                const createdAtUtc = editDate ? istToUtcString(editDate, editTime || "12:00") : undefined;
+                const patch: Partial<ChiefComplaint> = {
+                  complaint: editText.trim(),
+                  visitId: editVisitId || null,
+                  better: editBetter,
+                  worse: editWorse,
+                  diet: editDiet.trim() || null,
+                  sleep: editSleep.trim() || null,
+                  thermal: editThermal.trim() || null,
+                  mentals: editMentals.trim() || null,
+                  physicalGenerals: editPhysicalGenerals.trim() || null,
+                };
+                if (createdAtUtc) {
+                  patch.createdAt = createdAtUtc;
+                }
+                updateChiefComplaint(editingComplaint.id, patch);
+                toast.success("Chief complaint updated");
+                setEditingComplaint(null);
+              }}
+            >
+              Update Complaint
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ─────────────────────────────────────────────────────────────
+          DELETE CHIEF COMPLAINT CONFIRMATION
+      ───────────────────────────────────────────────────────────── */}
+      <Dialog open={!!deletingComplaint} onOpenChange={(open) => !open && setDeletingComplaint(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete Chief Complaint</DialogTitle>
+            <DialogDescription>
+              Are you sure you want to delete this chief complaint record? This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {deletingComplaint && (
+            <div className="p-3 rounded-lg bg-muted/40 text-xs text-foreground space-y-1 border">
+              <p className="font-semibold">{deletingComplaint.complaint}</p>
+              <p className="text-muted-foreground">{formatComplaintDateTime(deletingComplaint.createdAt)}</p>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeletingComplaint(null)}>Cancel</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (!deletingComplaint) return;
+                deleteChiefComplaint(deletingComplaint.id);
+                toast.success("Chief complaint deleted");
+                setDeletingComplaint(null);
+              }}
+            >
+              Delete
             </Button>
           </DialogFooter>
         </DialogContent>

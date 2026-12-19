@@ -8,7 +8,15 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
 export default defineConfig({
   vite: {
-    optimizeDeps: { include: ["recharts", "react", "react-dom"] },
+    optimizeDeps: {
+      include: [
+        "recharts",
+        "react",
+        "react-dom",
+        "@tanstack/react-store",
+        "use-sync-external-store/shim/with-selector",
+      ],
+    },
   },
   tanstackStart: {
     // Redirect TanStack Start's bundled server entry to src/server.ts (our SSR error wrapper).

@@ -301,9 +301,15 @@ export function PrescriptionPrintSheet({
             </thead>
             <tbody>
               {prescription.items.map((item, idx) => {
-                const med = medicines.find((m) => m.id === item.medicineId);
-                const displayBrand = item.brand || med?.brand || "—";
-                const displayForm = item.formType || med?.formType || "Bottle";
+                const isCompound = item.type === "compound" || (!item.medicineId && Boolean(item.medicineName));
+                const med = !isCompound ? medicines.find((m) => m.id === item.medicineId) : undefined;
+                const displayBrand = isCompound ? (item.brand || "—") : (item.brand || med?.brand || "—");
+                const displayForm =
+                  item.formType && item.formType.toLowerCase() !== "compound"
+                    ? item.formType
+                    : isCompound
+                    ? "—"
+                    : med?.formType || "Bottle";
                 const displayPotency =
                   item.potency && item.potency.trim() !== "" && item.potency !== "-"
                     ? item.potency
@@ -318,7 +324,12 @@ export function PrescriptionPrintSheet({
                       {idx + 1}
                     </td>
                     <td style={{ padding: "6px 6px", fontWeight: 700, color: "#0f172a", borderRight: "1px solid #e2e8f0", wordBreak: "break-word" }}>
-                      {item.medicineName}
+                      <span>{item.medicineName}</span>
+                      {isCompound && item.composition && item.showComposition !== false && (
+                        <div style={{ fontSize: "9px", fontWeight: 400, color: "#475569", marginTop: "3px", lineHeight: "1.25" }}>
+                          <strong style={{ color: "#334155" }}>Comp:</strong> {item.composition}
+                        </div>
+                      )}
                     </td>
                     <td style={{ padding: "6px 5px", color: "#334155", borderRight: "1px solid #e2e8f0", wordBreak: "break-word" }}>
                       {displayBrand}

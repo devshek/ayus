@@ -149,8 +149,20 @@ interface ClinicState {
   saveCaseHistory: (patientId: string, ch: CaseHistory) => void;
   addVisit: (v: Omit<Visit, "id">) => Visit;
 
-  addChiefComplaint: (data: { patientId: string; visitId?: string | null; complaint: string; createdAt?: string | undefined }) => ChiefComplaint;
-  updateChiefComplaint: (id: string, patch: { complaint?: string | undefined; visitId?: string | null; createdAt?: string | undefined } | string) => void;
+  addChiefComplaint: (data: {
+    patientId: string;
+    visitId?: string | null | undefined;
+    complaint: string;
+    better?: string[] | null | undefined;
+    worse?: string[] | null | undefined;
+    diet?: string | null | undefined;
+    sleep?: string | null | undefined;
+    thermal?: string | null | undefined;
+    mentals?: string | null | undefined;
+    physicalGenerals?: string | null | undefined;
+    createdAt?: string | undefined;
+  }) => ChiefComplaint;
+  updateChiefComplaint: (id: string, patch: Partial<ChiefComplaint> | string) => void;
   deleteChiefComplaint: (id: string) => void;
 
   addMedicine: (m: Omit<Medicine, "id">) => void;
@@ -184,7 +196,7 @@ interface ClinicState {
   addBillItem: (id: string, label: string, qty: number, rate: number) => void;
   createManualBill: (patientId: string, date?: string) => Bill;
 
-  addFollowUp: (patientId: string, dueDate: string, reason: string) => void;
+  addFollowUp: (patientId: string, dueDate: string, reason: string) => FollowUp;
   setFollowUpStatus: (id: string, status: FollowUpStatus) => void;
   updateSettings: (patch: Partial<ClinicSettings>) => void;
 }
@@ -305,13 +317,32 @@ export const useClinic = create<ClinicState>()(
         return visit;
       },
 
-      addChiefComplaint: ({ patientId, visitId, complaint, createdAt }) => {
+      addChiefComplaint: ({
+        patientId,
+        visitId,
+        complaint,
+        better,
+        worse,
+        diet,
+        sleep,
+        thermal,
+        mentals,
+        physicalGenerals,
+        createdAt,
+      }) => {
         const now = createdAt || new Date().toISOString().slice(0, 19).replace("T", " ");
         const item: ChiefComplaint = {
           id: uid(),
           patientId,
           visitId: visitId || null,
           complaint: complaint.trim(),
+          better: better ?? [],
+          worse: worse ?? [],
+          diet: diet ?? "",
+          sleep: sleep ?? "",
+          thermal: thermal ?? "",
+          mentals: mentals ?? "",
+          physicalGenerals: physicalGenerals ?? "",
           createdAt: now,
           updatedAt: null,
         };
@@ -321,16 +352,13 @@ export const useClinic = create<ClinicState>()(
       },
 
       updateChiefComplaint: (id, patchOrComplaint) => {
-        const patch = typeof patchOrComplaint === "string" ? { complaint: patchOrComplaint.trim() } : patchOrComplaint;
+        const patch: Partial<ChiefComplaint> =
+          typeof patchOrComplaint === "string" ? { complaint: patchOrComplaint.trim() } : patchOrComplaint;
         const now = new Date().toISOString().slice(0, 19).replace("T", " ");
         set((s) => ({
           chiefComplaints: s.chiefComplaints.map((c) => {
             if (c.id !== id) return c;
-            const updated: ChiefComplaint = { ...c, updatedAt: now };
-            if (patch.complaint !== undefined) updated.complaint = patch.complaint;
-            if (patch.visitId !== undefined) updated.visitId = patch.visitId;
-            if (patch.createdAt !== undefined) updated.createdAt = patch.createdAt;
-            return updated;
+            return { ...c, ...patch, updatedAt: now };
           }),
         }));
         save(sf().then((m) => m.updateChiefComplaint({ data: { id, ...patch } })));
@@ -421,6 +449,18 @@ export const useClinic = create<ClinicState>()(
             : { label: "Follow-up Fee",    qty: 1, rate: s.followUpFee },
           ...(isNewPatient ? [{ label: "New Registration Fee", qty: 1, rate: s.registrationFee }] : []),
           ...items.map((it) => {
+            if (it.type === "compound") {
+              const formDesc =
+                it.formType && it.formType.toLowerCase() !== "compound"
+                  ? ` (${it.formType})`
+                  : "";
+              const potDesc = it.potency ? ` ${it.potency}` : "";
+              return {
+                label: `${it.medicineName}${potDesc}${formDesc}`.trim(),
+                qty: it.quantity || 1,
+                rate: typeof it.price === "number" ? it.price : 0,
+              };
+            }
             const med = get().medicines.find((m) => m.id === it.medicineId);
             const formDesc = med?.formType ? ` (${med.formType})` : "";
             return {
@@ -514,6 +554,7 @@ export const useClinic = create<ClinicState>()(
         const f: FollowUp = { id: uid(), patientId, dueDate, reason, status: "Pending" };
         set((s) => ({ followUps: [f, ...s.followUps] }));
         save(sf().then((m) => m.insertFollowUp({ data: f })));
+        return f;
       },
 
       setFollowUpStatus: (id, status) => {

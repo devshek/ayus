@@ -12,10 +12,11 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import { can, useClinic } from "@/store/clinic";
 import { inr, todayISO, formatDate, initials } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { isPotencyApplicable, isBrandApplicable, type Bill, type Prescription, type PrescriptionItem, type Medicine, type Patient } from "@/data/types";
+import { isPotencyApplicable, isBrandApplicable, type Bill, type Prescription, type PrescriptionItem, type PrescriptionItemType, type Medicine, type Patient } from "@/data/types";
 import { WhatsAppButton } from "@/components/WhatsAppButton";
 import { buildPrescriptionMessage, openWhatsAppMessage } from "@/lib/whatsapp";
 import {
@@ -58,19 +59,26 @@ export const Route = createFileRoute("/prescriptions/new")({
 
 const uid = () => Math.random().toString(36).slice(2, 9);
 
-const blankRow = (): PrescriptionItem => ({
+const blankRow = (type: PrescriptionItemType = "stock"): PrescriptionItem => ({
   id: uid(),
+  type,
   medicineId: "",
   medicineName: "",
   brand: "",
-  formType: "Bottle",
-  potency: "30CH",
-  dosage: "5 drops",
+  formType: type === "compound" ? "" : "Bottle",
+  potency: type === "compound" ? "" : "30CH",
+  dosage: type === "compound" ? "1 dose" : "5 drops",
   frequency: "3 times/day",
   duration: "5 days",
   quantity: 1,
   instructions: "Before food",
+  composition: "",
+  showComposition: true,
+  price: undefined,
 });
+
+const isItemValid = (i: PrescriptionItem) =>
+  i.type === "compound" ? Boolean(i.medicineName && i.medicineName.trim().length > 0) : Boolean(i.medicineId);
 import { MedicineCombobox } from "@/components/MedicineCombobox";
 
 interface PatientComboboxProps {
@@ -253,7 +261,7 @@ function Builder() {
 
   // Track unsaved changes
   const isDirty = !saved && (
-    items.some((i) => Boolean(i.medicineId)) ||
+    items.some(isItemValid) ||
     Boolean(diagnosis.trim()) ||
     Boolean(specialInstructions.trim())
   );
@@ -283,7 +291,13 @@ function Builder() {
 
   const patient = patients.find((p) => p.id === selected);
   const total = useMemo(
-    () => items.reduce((s, i) => s + (medicines.find((m) => m.id === i.medicineId)?.price ?? 0) * i.quantity, 0),
+    () =>
+      items.reduce((s, i) => {
+        if (i.type === "compound") {
+          return s + (Number(i.price) || 0) * (i.quantity || 1);
+        }
+        return s + (medicines.find((m) => m.id === i.medicineId)?.price ?? 0) * (i.quantity || 1);
+      }, 0),
     [items, medicines],
   );
 
@@ -319,8 +333,8 @@ function Builder() {
 
       // When doctor adds a medicine in the last row, automatically append a new blank row
       const lastRow = updated[updated.length - 1];
-      if (lastRow && lastRow.medicineId) {
-        return [...updated, blankRow()];
+      if (lastRow && isItemValid(lastRow)) {
+        return [...updated, blankRow("stock")];
       }
       return updated;
     });
@@ -328,8 +342,8 @@ function Builder() {
 
   const handleSave = () => {
     if (!patient) { toast.error("Select a patient first"); return; }
-    const valid = items.filter((i) => i.medicineId);
-    if (valid.length === 0) { toast.error("Add at least one medicine"); return; }
+    const valid = items.filter(isItemValid);
+    if (valid.length === 0) { toast.error("Add at least one medicine or compound"); return; }
     const combinedNotes = serializeClinicalNotes(diagnosis, specialInstructions);
 
     if (editSource) {
@@ -584,34 +598,38 @@ function Builder() {
           <div className="card-soft p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">Medicines</h3>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Select
                   onValueChange={(v) => {
                     const t = templates.find((x) => x.id === v);
                     if (t) {
                       const loadedRows = t.items.map((i) => ({ ...i, id: uid() }));
-                      setItems([...loadedRows, blankRow()]);
+                      setItems([...loadedRows, blankRow("stock")]);
                       toast.success(`Loaded template "${t.name}"`);
                     }
                   }}
                 >
-                  <SelectTrigger className="h-9 w-44"><SelectValue placeholder="Load template" /></SelectTrigger>
+                  <SelectTrigger className="h-9 w-40"><SelectValue placeholder="Load template" /></SelectTrigger>
                   <SelectContent>
                     {templates.map((t) => (
                       <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
-                <Button size="sm" variant="outline" onClick={() => setItems((r) => [...r, blankRow()])}>
-                  <Plus className="mr-1.5 h-4 w-4" /> Add row
+                <Button size="sm" variant="outline" onClick={() => setItems((r) => [...r, blankRow("stock")])}>
+                  <Plus className="mr-1.5 h-4 w-4" /> Add Stock
+                </Button>
+                <Button size="sm" variant="outline" className="border-primary/40 text-primary hover:bg-primary/5" onClick={() => setItems((r) => [...r, blankRow("compound")])}>
+                  <Plus className="mr-1.5 h-4 w-4" /> Add Compound
                 </Button>
               </div>
             </div>
 
             <AnimatePresence initial={false}>
               {items.map((row) => {
-                const med = medicines.find((m) => m.id === row.medicineId);
-                const hasPotency = med ? isPotencyApplicable(med.formType) : true;
+                const isCompound = row.type === "compound";
+                const med = !isCompound ? medicines.find((m) => m.id === row.medicineId) : undefined;
+                const hasPotency = isCompound ? true : med ? isPotencyApplicable(med.formType) : true;
                 return (
                   <motion.div
                     key={row.id}
@@ -621,59 +639,173 @@ function Builder() {
                     transition={{ duration: 0.2 }}
                     className="overflow-hidden"
                   >
-                    <div className="mb-3 space-y-3 rounded-xl border p-4">
-                      {/* Row 1: Medicine Selection & Auto-fill Form */}
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        <div className="space-y-1.5 sm:col-span-2">
-                          <Label className="text-xs">Medicine</Label>
-                          <MedicineCombobox
-                            value={row.medicineId}
-                            medicines={medicines}
-                            onChange={(m) => selectMedicine(row.id, m)}
-                          />
+                    <div className="mb-3 space-y-3 rounded-xl border p-4 bg-card shadow-xs">
+                      {/* Row Header: Prescription Type Selector & Delete */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                            Prescription Type:
+                          </Label>
+                          <div className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (row.type !== "stock") {
+                                  update(row.id, { type: "stock" });
+                                }
+                              }}
+                              className={cn(
+                                "flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all",
+                                !isCompound
+                                  ? "bg-background text-foreground shadow-xs"
+                                  : "text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              <span className={cn("h-2 w-2 rounded-full", !isCompound ? "bg-emerald-500" : "bg-muted-foreground/30")} />
+                              Stock
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (row.type !== "compound") {
+                                  update(row.id, {
+                                    type: "compound",
+                                    formType: row.formType && row.formType.toLowerCase() !== "compound" ? row.formType : "",
+                                    dosage: row.dosage || "1 dose",
+                                  });
+                                }
+                              }}
+                              className={cn(
+                                "flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all",
+                                isCompound
+                                  ? "bg-primary text-primary-foreground shadow-xs"
+                                  : "text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              <span className={cn("h-2 w-2 rounded-full", isCompound ? "bg-primary-foreground" : "bg-muted-foreground/30")} />
+                              Compounds
+                            </button>
+                          </div>
+                          {isCompound && (
+                            <Badge variant="outline" className="border-primary/30 bg-primary/5 text-primary text-[10px] px-2 py-0">
+                              Custom Formula
+                            </Badge>
+                          )}
                         </div>
-                        <div className="space-y-1.5">
-                          <Label className="text-xs">Form</Label>
-                          <Input
-                            value={row.formType ?? ""}
-                            onChange={(e) => update(row.id, { formType: e.target.value })}
-                            placeholder="e.g. Bottle, Tablet..."
-                            className="h-9 text-xs"
-                          />
-                        </div>
+
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label="Remove medicine"
+                          className="h-7 text-xs text-destructive hover:bg-destructive/10 px-2 rounded-lg"
+                          onClick={() => setItems((r) => (r.length > 1 ? r.filter((x) => x.id !== row.id) : [blankRow("stock")]))}
+                        >
+                          <Trash2 className="mr-1 h-3.5 w-3.5" /> Remove
+                        </Button>
                       </div>
 
-                      {/* Row 2: Potency, Dosage, Frequency, Duration, Qty, Instructions */}
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                        <div className="space-y-1.5 sm:col-span-1">
-                          <Label className="text-xs">Potency</Label>
-                          {!hasPotency ? (
-                            <div className="flex h-9 items-center rounded-md border bg-muted/40 px-3 font-mono text-xs text-muted-foreground">
-                              N/A
-                            </div>
-                          ) : (
+                      {/* Main Item Fields */}
+                      {!isCompound ? (
+                        /* STOCK MODE: Medicine Selector & Form */
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                          <div className="space-y-1.5 sm:col-span-2">
+                            <Label className="text-xs font-medium">Medicine from Inventory</Label>
+                            <MedicineCombobox
+                              value={row.medicineId}
+                              medicines={medicines}
+                              onChange={(m) => selectMedicine(row.id, m)}
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium">Form</Label>
+                            <Input
+                              value={row.formType ?? ""}
+                              onChange={(e) => update(row.id, { formType: e.target.value })}
+                              placeholder="e.g. Bottle, Tablet..."
+                              className="h-9 text-xs"
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        /* COMPOUNDS MODE: Manual Compound Name, Potency, Form & Optional Price */
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                          <div className="space-y-1.5 sm:col-span-3">
+                            <Label className="text-xs font-semibold text-foreground">
+                              Compound Name <span className="text-destructive">*</span>
+                            </Label>
+                            <Input
+                              value={row.medicineName}
+                              onChange={(e) => update(row.id, { medicineName: e.target.value })}
+                              placeholder="e.g. Cough Mixture Special, Custom Skin Blend..."
+                              className="h-9 text-xs font-medium"
+                              required
+                            />
+                          </div>
+                          <div className="space-y-1.5 sm:col-span-1">
+                            <Label className="text-xs font-medium">Potency</Label>
                             <Input
                               value={row.potency}
                               onChange={(e) => update(row.id, { potency: e.target.value })}
-                              placeholder="e.g. 30CH, 200CH, 3X..."
+                              placeholder="e.g. 30CH, Q..."
                               className="h-9 font-mono text-xs"
                             />
-                          )}
+                          </div>
+                          <div className="space-y-1.5 sm:col-span-1">
+                            <Label className="text-xs font-medium">Form</Label>
+                            <Input
+                              value={row.formType ?? ""}
+                              onChange={(e) => update(row.id, { formType: e.target.value })}
+                              placeholder="e.g. Bottle, Tablet..."
+                              className="h-9 text-xs"
+                            />
+                          </div>
+                          <div className="space-y-1.5 sm:col-span-1">
+                            <Label className="text-xs font-medium">Price (₹, Optional)</Label>
+                            <Input
+                              type="number"
+                              min={0}
+                              value={row.price ?? ""}
+                              onChange={(e) => update(row.id, { price: e.target.value ? Number(e.target.value) : undefined })}
+                              placeholder="For bill"
+                              className="h-9 text-xs"
+                            />
+                          </div>
                         </div>
-                        <div className="space-y-1.5 sm:col-span-1">
-                          <Label className="text-xs">Dosage</Label>
+                      )}
+
+                      {/* Common Row 2: Potency, Dosage, Frequency, Duration, Qty, Instructions */}
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                        {!isCompound && (
+                          <div className="space-y-1.5 sm:col-span-1">
+                            <Label className="text-xs font-medium">Potency / ML</Label>
+                            {!hasPotency ? (
+                              <div className="flex h-9 items-center rounded-md border bg-muted/40 px-3 font-mono text-xs text-muted-foreground">
+                                N/A
+                              </div>
+                            ) : (
+                              <Input
+                                value={row.potency}
+                                onChange={(e) => update(row.id, { potency: e.target.value })}
+                                placeholder="e.g. 30CH, 100ml, 3X..."
+                                className="h-9 font-mono text-xs"
+                              />
+                            )}
+                          </div>
+                        )}
+                        <div className={cn("space-y-1.5", isCompound ? "sm:col-span-2 lg:col-span-1" : "sm:col-span-1")}>
+                          <Label className="text-xs font-medium">Dosage</Label>
                           <Input value={row.dosage} onChange={(e) => update(row.id, { dosage: e.target.value })} className="h-9 text-xs" />
                         </div>
-                        <div className="space-y-1.5 sm:col-span-1">
-                          <Label className="text-xs">Frequency</Label>
+                        <div className={cn("space-y-1.5", isCompound ? "sm:col-span-2 lg:col-span-1" : "sm:col-span-1")}>
+                          <Label className="text-xs font-medium">Frequency</Label>
                           <Input value={row.frequency} onChange={(e) => update(row.id, { frequency: e.target.value })} className="h-9 text-xs" />
                         </div>
-                        <div className="space-y-1.5 sm:col-span-1">
-                          <Label className="text-xs">Duration</Label>
+                        <div className={cn("space-y-1.5", isCompound ? "sm:col-span-2 lg:col-span-1" : "sm:col-span-1")}>
+                          <Label className="text-xs font-medium">Duration</Label>
                           <Input value={row.duration} onChange={(e) => update(row.id, { duration: e.target.value })} className="h-9 text-xs" />
                         </div>
-                        <div className="space-y-1.5 sm:col-span-1">
-                          <Label className="text-xs">Quantity</Label>
+                        <div className={cn("space-y-1.5", isCompound ? "sm:col-span-2 lg:col-span-1" : "sm:col-span-1")}>
+                          <Label className="text-xs font-medium">Quantity</Label>
                           <Input
                             type="number"
                             min={1}
@@ -682,33 +814,51 @@ function Builder() {
                             className="h-9 text-xs"
                           />
                         </div>
-                        <div className="flex items-end gap-2 sm:col-span-1">
-                          <div className="flex-1 space-y-1.5">
-                            <Label className="text-xs">Instructions</Label>
-                            <Select
-                              value={row.instructions === "After food" ? "After food" : "Before food"}
-                              onValueChange={(val) => update(row.id, { instructions: val })}
-                            >
-                              <SelectTrigger className="h-9 text-xs">
-                                <SelectValue placeholder="Instructions" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="Before food">Before food</SelectItem>
-                                <SelectItem value="After food">After food</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label="Remove medicine"
-                            className="h-9 w-9 shrink-0 text-destructive hover:bg-destructive/10"
-                            onClick={() => setItems((r) => (r.length > 1 ? r.filter((x) => x.id !== row.id) : [blankRow()]))}
+                        <div className={cn("space-y-1.5", isCompound ? "sm:col-span-2 lg:col-span-2" : "sm:col-span-1")}>
+                          <Label className="text-xs font-medium">Instructions</Label>
+                          <Select
+                            value={row.instructions === "After food" ? "After food" : "Before food"}
+                            onValueChange={(val) => update(row.id, { instructions: val })}
                           >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
+                            <SelectTrigger className="h-9 text-xs">
+                              <SelectValue placeholder="Instructions" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="Before food">Before food</SelectItem>
+                              <SelectItem value="After food">After food</SelectItem>
+                            </SelectContent>
+                          </Select>
                         </div>
                       </div>
+
+                      {/* COMPOUNDS MODE ONLY: Ingredients / Composition & PDF Print Option */}
+                      {isCompound && (
+                        <div className="pt-2 border-t border-border/50 space-y-2">
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-medium text-foreground">
+                              Ingredients / Composition <span className="text-muted-foreground font-normal">(Optional formula details)</span>
+                            </Label>
+                            <Textarea
+                              rows={2}
+                              value={row.composition ?? ""}
+                              onChange={(e) => update(row.id, { composition: e.target.value })}
+                              placeholder="e.g. Bryonia 30 + Aconite 30 + Drosera 30 in equal parts..."
+                              className="text-xs resize-y"
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-1">
+                            <Switch
+                              id={`show-comp-${row.id}`}
+                              checked={row.showComposition !== false}
+                              onCheckedChange={(checked) => update(row.id, { showComposition: checked })}
+                            />
+                            <Label htmlFor={`show-comp-${row.id}`} className="text-xs text-muted-foreground cursor-pointer">
+                              Print composition on prescription sheet &amp; include in WhatsApp
+                            </Label>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </motion.div>
                 );
@@ -762,7 +912,7 @@ function Builder() {
               <Button
                 variant="outline"
                 onClick={() => {
-                  const valid = items.filter((i) => i.medicineId);
+                  const valid = items.filter(isItemValid);
                   if (!templateName.trim() || valid.length === 0) { toast.error("Name the template and add medicines"); return; }
                   saveTemplate(templateName.trim(), valid);
                   setTemplateName("");
